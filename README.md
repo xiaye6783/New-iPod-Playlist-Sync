@@ -2,7 +2,7 @@
   <img src="app/assets/images/app_icon.png" width="120" alt="iPod Playlist Sync 应用图标">
 </p>
 
-# iPod-Playlist-Sync
+# New-iPod-Playlist-Sync
 
 一个面向经典 iPod 的桌面端音乐与媒体管理工具，支持 macOS 和 Windows。
 
