@@ -19,6 +19,8 @@ import 'package:provider/provider.dart';
 import 'api/client.dart';
 import 'pages/shell.dart';
 import 'services/backend.dart';
+import 'services/app_data.dart';
+import 'services/media_playback.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
 
@@ -37,6 +39,7 @@ class IpodManagerApp extends StatefulWidget {
 class _IpodManagerAppState extends State<IpodManagerApp> {
   late final BackendService _backend;
   late final AppState _appState;
+  late final MediaPlaybackController _mediaPlayback;
   AppLifecycleListener? _lifecycle;
 
   @override
@@ -44,6 +47,7 @@ class _IpodManagerAppState extends State<IpodManagerApp> {
     super.initState();
     _backend = BackendService(port: kDefaultBackendPort);
     _appState = AppState(api: ApiClient());
+    _mediaPlayback = MediaPlaybackController();
 
     // 关窗口时先把后端收干净。用 AppLifecycleListener 而不是
     // State.dispose —— dispose 在桌面端不一定来得及跑完异步操作。
@@ -59,6 +63,7 @@ class _IpodManagerAppState extends State<IpodManagerApp> {
   void dispose() {
     _lifecycle?.dispose();
     _appState.dispose();
+    _mediaPlayback.dispose();
     _backend.dispose();
     super.dispose();
   }
@@ -69,9 +74,12 @@ class _IpodManagerAppState extends State<IpodManagerApp> {
       providers: [
         ChangeNotifierProvider<BackendService>.value(value: _backend),
         ChangeNotifierProvider<AppState>.value(value: _appState),
+        ChangeNotifierProvider<MediaPlaybackController>.value(
+          value: _mediaPlayback,
+        ),
       ],
       child: MaterialApp(
-        title: 'iPod 音乐管理器',
+        title: 'iPod Playlist Sync',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(),
         home: _StartupGate(onReady: () => _appState.startPolling()),
@@ -103,11 +111,82 @@ class _StartupGateState extends State<_StartupGate> {
     if (_started) return;
     _started = true;
     final backend = context.read<BackendService>();
+    await _offerDataMigration();
+    if (!mounted) return;
     final ok = await backend.start();
     if (!mounted) return;
     if (ok) {
+      await context.read<AppState>().loadPreferences();
+      if (!mounted) return;
       widget.onReady();
       setState(() {});
+    }
+  }
+
+  Future<void> _offerDataMigration() async {
+    final migration = AppDataMigration();
+    final info = await migration.inspect();
+    if (!info.available || await migration.shouldSuppressPrompt(info.target)) {
+      return;
+    }
+    if (!mounted) return;
+    var suppress = false;
+    final transfer = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('发现旧版本应用数据'),
+          content: SizedBox(
+            width: 520,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  '检测到旧版本应用的数据。'
+                  '可以将账号、缓存、下载记录、转换文件和应用设置复制到新版本。'
+                  '旧数据不会删除，已有的新数据也不会被覆盖。',
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '来源目录：\n${info.sourcePaths}',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '目标数据目录：${info.target.path}',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: suppress,
+                  title: const Text('以后不再提示'),
+                  onChanged: (value) =>
+                      setDialogState(() => suppress = value ?? false),
+                ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('暂不转移'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('转移数据'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (suppress) await migration.setSuppressPrompt(info.target, true);
+    if (transfer == true) {
+      final result = await migration.transfer(info);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(result.message)));
+      }
     }
   }
 

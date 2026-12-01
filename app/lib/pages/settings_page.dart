@@ -1,4 +1,4 @@
-/// 设置页：账号、同步参数、缓存、设备信息、后端调试。
+/// 设置页：同步参数、缓存和后端调试。
 ///
 /// 这一页承担了两件容易被忽略但很要紧的事：
 ///
@@ -18,13 +18,13 @@ import 'package:provider/provider.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../services/backend.dart';
+import '../services/app_data.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/log_view.dart';
 import '../services/shell.dart';
 import '../widgets/job_schedule.dart';
-import '../widgets/qr_login_dialog.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -34,16 +34,76 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  List<AccountItem>? _accounts;
+  static const MethodChannel _aboutAudioChannel = MethodChannel(
+    'com.ipodplaylistsync/about_audio',
+  );
+
   AppSettings? _settings;
   CacheInfo? _cache;
+  CacheInfo? _qqCache;
   EnvInfo? _env;
   String? _error;
   bool _busy = false;
+  int _aboutTapCount = 0;
+  int _aboutQuarterTurns = 0;
+  bool _aboutEasterEggActive = false;
+  int _defaultTab = 0;
+  AppDataMigrationInfo? _migrationInfo;
 
   final GlobalKey<LogViewState> _logKey = GlobalKey<LogViewState>();
 
   ApiClient get _api => context.read<AppState>().api;
+
+  @override
+  void dispose() {
+    unawaited(_stopAboutAudio());
+    super.dispose();
+  }
+
+  Future<void> _stopAboutAudio() async {
+    try {
+      await _aboutAudioChannel.invokeMethod<void>('stop');
+    } on PlatformException {
+      // 页面销毁时静默收尾，避免退出过程中再显示提示。
+    }
+  }
+
+  Future<void> _onAboutIconTap() async {
+    final nextTapCount = _aboutTapCount + 1;
+    setState(() {
+      _aboutTapCount = nextTapCount;
+      _aboutQuarterTurns += 1;
+    });
+
+    if (nextTapCount < 8) return;
+
+    if (_aboutEasterEggActive) {
+      await _stopAboutAudio();
+      if (!mounted) return;
+      setState(() {
+        _aboutEasterEggActive = false;
+        _aboutTapCount = 0;
+        _aboutQuarterTurns = 0;
+      });
+      return;
+    }
+
+    try {
+      await _aboutAudioChannel.invokeMethod<void>('play');
+      if (!mounted) return;
+      setState(() {
+        _aboutEasterEggActive = true;
+        _aboutTapCount = 0;
+      });
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _aboutTapCount = 0;
+        _aboutQuarterTurns = 0;
+      });
+      _toast(e.message ?? '音频播放失败', error: true);
+    }
+  }
 
   @override
   void initState() {
@@ -57,28 +117,31 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     setState(() => _busy = true);
     final api = _api;
+    final appState = context.read<AppState>();
+    final migration = AppDataMigration();
     try {
       final results = await Future.wait(<Future<Object>>[
-        api.accounts(),
         api.settings(),
         api.cache(),
+        api.cache(platform: MusicPlatform.qqmusic),
         api.env(),
       ]);
       if (!mounted) return;
       setState(() {
-        _accounts = results[0] as List<AccountItem>;
-        _settings = results[1] as AppSettings;
-        _cache = results[2] as CacheInfo;
+        _settings = results[0] as AppSettings;
+        _cache = results[1] as CacheInfo;
+        _qqCache = results[2] as CacheInfo;
         _env = results[3] as EnvInfo;
         _error = null;
+        _defaultTab = appState.defaultTab;
       });
+      final migrationInfo = await migration.inspect();
+      if (mounted) setState(() => _migrationInfo = migrationInfo);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    // 设备信息走自己的加载（比较重，失败也不该拖垮整页）
-    if (mounted) await context.read<AppState>().refreshDevice();
   }
 
   void _toast(String message, {bool error = false}) {
@@ -105,10 +168,52 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _transferData() async {
+    final info = _migrationInfo;
+    if (info == null || !info.available) {
+      _toast('没有找到旧包名应用的数据目录。', error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final result = await AppDataMigration().transfer(info);
+      _toast(result.message);
+    } catch (error) {
+      _toast('数据转移失败：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteOldData() async {
+    final info = _migrationInfo;
+    if (info == null || !info.available) {
+      _toast('没有找到旧包名应用的数据目录。', error: true);
+      return;
+    }
+    final confirmed = await _confirm(
+      title: '删除旧版本数据',
+      body:
+          '将永久删除下列旧版本目录中的账号、缓存、下载记录、转换文件和应用设置：\n'
+          '${info.sourcePaths}\n\n'
+          '此操作无法撤销，当前版本数据和 iPod 数据不受影响。',
+      confirmText: '删除旧数据',
+    );
+    if (!confirmed || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await AppDataMigration().deleteOldData(info);
+      _toast('旧版本数据已删除');
+      await _loadAll();
+    } catch (error) {
+      _toast('删除旧数据失败：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-
     return Stack(
       children: <Widget>[
         ListView(
@@ -128,34 +233,9 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(height: 18),
             ],
             const SectionTitle(
-              title: '网易云账号',
-              subtitle: 'cookie 按账号分开存，切换不会互相覆盖',
+              title: '多平台同步设置',
+              subtitle: '网易云音乐、QQ 音乐等平台共用这些同步参数',
             ),
-            const SizedBox(height: 4),
-            _AccountSection(
-              accounts: _accounts,
-              busy: _busy,
-              onLogin: () async {
-                final ok = await showLoginDialog(context, _api);
-                if (ok) {
-                  _toast('登录成功');
-                  await _loadAll();
-                }
-              },
-              onUse: (uid) => _run(() => _api.useAccount(uid)),
-              onRemove: (uid, nickname) async {
-                final confirmed = await _confirm(
-                  title: '移除账号',
-                  body:
-                      '确定要移除「$nickname」的登录信息吗？\n'
-                      '只是删掉本机存的 cookie，不影响你的网易云账号本身。',
-                  confirmText: '移除',
-                );
-                if (confirmed) await _run(() => _api.removeAccount(uid));
-              },
-            ),
-            const SizedBox(height: 26),
-            const SectionTitle(title: '同步设置', subtitle: '这两项有安全含义，后端也会再兜一道'),
             const SizedBox(height: 4),
             _SyncSection(
               settings: _settings,
@@ -166,8 +246,27 @@ class _SettingsPageState extends State<SettingsPage> {
                   _run(() => _api.updateSettings(minInterval: value)),
             ),
             const SizedBox(height: 26),
+            const SectionTitle(title: '主界面设置', subtitle: '选择应用启动后默认打开的菜单页面'),
+            const SizedBox(height: 4),
+            _HomePageSection(
+              value: _defaultTab,
+              busy: _busy,
+              onChanged: (value) async {
+                setState(() => _defaultTab = value);
+                await context.read<AppState>().setDefaultTab(value);
+                _toast('已保存默认主界面');
+              },
+            ),
+            const SizedBox(height: 26),
+            _MigrationSection(
+              info: _migrationInfo,
+              busy: _busy,
+              onTransfer: _transferData,
+              onDelete: _deleteOldData,
+            ),
+            const SizedBox(height: 26),
             const SectionTitle(
-              title: '本地缓存',
+              title: '网易云音乐本地缓存',
               subtitle: '下载到本地的文件；清掉不会影响 iPod 上已有的歌',
             ),
             const SizedBox(height: 4),
@@ -176,7 +275,7 @@ class _SettingsPageState extends State<SettingsPage> {
               busy: _busy,
               onClear: () async {
                 final confirmed = await _confirm(
-                  title: '清空缓存',
+                  title: '清空网易云音乐缓存',
                   body:
                       '会删掉本地下好的文件（${_cache?.sizeText ?? ''}）'
                       '和对应的下载记录。\n'
@@ -187,20 +286,30 @@ class _SettingsPageState extends State<SettingsPage> {
               },
             ),
             const SizedBox(height: 26),
-            SectionTitle(
-              title: '设备信息',
-              subtitle: '带 ✏️ 的可以改；带 🔒 的是硬件信息，只读',
-              action: IconButton(
-                icon: const Icon(Icons.refresh, size: 20),
-                tooltip: '重新读取',
-                onPressed: state.loading ? null : state.refreshDevice,
-              ),
+            const SectionTitle(
+              title: 'QQ 音乐本地缓存',
+              subtitle: '与网易云缓存分开保存；清掉不会影响 iPod 上已有的歌',
             ),
             const SizedBox(height: 4),
-            if (state.loading && state.device == null)
-              const LoadingLine(text: '正在读取设备信息…')
-            else
-              _DeviceSection(info: state.device),
+            _CacheSection(
+              cache: _qqCache,
+              busy: _busy,
+              onClear: () async {
+                final confirmed = await _confirm(
+                  title: '清空 QQ 音乐缓存',
+                  body:
+                      '会删掉 QQ 音乐本地下好的文件（${_qqCache?.sizeText ?? ''}）'
+                      '和对应的下载记录。\n'
+                      '网易云缓存和 iPod 上已有的歌不受影响。',
+                  confirmText: '清空',
+                );
+                if (confirmed) {
+                  await _run(
+                    () => _api.clearCache(platform: MusicPlatform.qqmusic),
+                  );
+                }
+              },
+            ),
             const SizedBox(height: 26),
             _BackendSection(
               env: _env,
@@ -221,6 +330,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   _toast(e.toString(), error: true);
                 }
               },
+            ),
+            const SizedBox(height: 26),
+            const SectionTitle(title: '关于应用'),
+            const SizedBox(height: 4),
+            _AboutAppSection(
+              quarterTurns: _aboutQuarterTurns,
+              active: _aboutEasterEggActive,
+              onIconTap: _onAboutIconTap,
             ),
             const SizedBox(height: 30),
           ],
@@ -351,83 +468,129 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// 账号
+// 关于应用
 // ──────────────────────────────────────────────────────────────────────
 
-class _AccountSection extends StatelessWidget {
-  const _AccountSection({
-    required this.accounts,
-    required this.busy,
-    required this.onLogin,
-    required this.onUse,
-    required this.onRemove,
+class _AboutAppSection extends StatelessWidget {
+  const _AboutAppSection({
+    required this.quarterTurns,
+    required this.active,
+    required this.onIconTap,
   });
 
-  final List<AccountItem>? accounts;
-  final bool busy;
-  final VoidCallback onLogin;
-  final void Function(int uid) onUse;
-  final void Function(int uid, String nickname) onRemove;
+  final int quarterTurns;
+  final bool active;
+  final VoidCallback onIconTap;
+
+  static const _description =
+      '用于管理经典 iPod 的音乐、歌单、照片和设备内容，并支持网易云音乐与 QQ 音乐账号隔离管理。\n'
+      '本应用基于 GitHub 用户 Cle2333 发布的开源项目 iPod-Playlist-Sync 改编并继续开发。';
 
   @override
   Widget build(BuildContext context) {
-    final list = accounts;
-    if (list == null) return const LoadingLine(text: '正在读取账号…');
+    final scheme = Theme.of(context).colorScheme;
+    final iconImage = Image.asset(
+      'assets/images/app_icon.png',
+      width: 112,
+      height: 112,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.high,
+    );
+    final icon = Semantics(
+      button: true,
+      label: '应用图标',
+      child: InkWell(
+        key: const ValueKey<String>('about-app-icon'),
+        onTap: onIconTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: AnimatedRotation(
+            turns: -quarterTurns / 4,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            child: active
+                ? ColorFiltered(
+                    colorFilter: const ColorFilter.mode(
+                      Color(0xFFFF3030),
+                      BlendMode.modulate,
+                    ),
+                    child: iconImage,
+                  )
+                : iconImage,
+          ),
+        ),
+      ),
+    );
+    final iconWithVersion = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        icon,
+        const SizedBox(height: 4),
+        Text(
+          '0.4.0',
+          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+        ),
+      ],
+    );
 
-    final active = list.where((a) => a.active).firstOrNull;
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const Text(
+          'iPod Playlist Sync',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _description,
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 1.55,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          '免责声明',
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 7),
+        const Text(
+          '仅供学习与个人技术研究使用；禁止商业用途；严禁用于盗版传播。\n\n'
+          '• 本工具不提供、不内置、不分发任何音乐内容，也不绕过任何付费机制。'
+          '所有音乐都来自使用者自己的账号（需自行登录，且仅限该账号本就有权访问的内容）。\n'
+          '• 下载的内容仅供个人在自有设备上收听，请勿分享、上传或以任何形式传播。\n'
+          '• 请自行确认使用行为符合所在地区法律及平台用户协议。'
+          '因使用本软件产生的一切后果由使用者承担。',
+          style: TextStyle(fontSize: 12, height: 1.65),
+        ),
+      ],
+    );
 
     return InfoCard(
-      title: active == null ? '未登录' : active.nickname,
-      subtitle: active == null
-          ? '还没有登录网易云账号，很多功能用不了'
-          : 'uid ${active.uid}${active.vip ? ' · VIP' : ' · 普通用户'}',
-      trailing: FilledButton.icon(
-        icon: const Icon(Icons.qr_code_2, size: 17),
-        label: Text(active == null ? '扫码登录' : '登录新账号'),
-        onPressed: busy ? null : onLogin,
-      ),
-      child: list.isEmpty
-          ? const SizedBox.shrink()
-          : Column(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 620) {
+            return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const SizedBox(height: 4),
-                const Text('已登录的账号', style: TextStyle(fontSize: 12.5)),
-                const SizedBox(height: 8),
-                for (final account in list)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: <Widget>[
-                        Dot(
-                          account.active ? StatusColors.ok : StatusColors.idle,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '${account.nickname}'
-                            '${account.vip ? '（VIP）' : ''}'
-                            '${account.active ? '  ← 当前' : ''}',
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ),
-                        if (!account.active)
-                          TextButton(
-                            onPressed: busy ? null : () => onUse(account.uid),
-                            child: const Text('切换'),
-                          ),
-                        IconButton(
-                          icon: const Icon(Icons.close, size: 16),
-                          tooltip: '移除这个账号',
-                          onPressed: busy
-                              ? null
-                              : () => onRemove(account.uid, account.nickname),
-                        ),
-                      ],
-                    ),
-                  ),
+                Center(child: iconWithVersion),
+                const SizedBox(height: 16),
+                details,
               ],
-            ),
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SizedBox(width: 144, child: Center(child: iconWithVersion)),
+              const SizedBox(width: 18),
+              Expanded(child: details),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -506,8 +669,8 @@ class _SyncSection extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '两次请求之间至少等这么久。**这是防封号的安全阀，不是性能选项**——'
-            '调得越小越快，但越快越容易被网易云风控。下限 '
+            '不同音乐平台的请求之间至少间隔这么久，用于控制同步节奏，降低请求过于密集'
+            '造成的限流或临时失败。调得越小越快，但也越容易触发平台限制。下限 '
             '${data.minIntervalFloor.toStringAsFixed(2)} 秒。',
             style: TextStyle(
               fontSize: 11.5,
@@ -526,6 +689,117 @@ class _SyncSection extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HomePageSection extends StatelessWidget {
+  const _HomePageSection({
+    required this.value,
+    required this.busy,
+    required this.onChanged,
+  });
+
+  final int value;
+  final bool busy;
+  final ValueChanged<int> onChanged;
+
+  static const pages = <String>[
+    '账号',
+    '歌单',
+    '格式转换',
+    '进度',
+    'iPod 音乐管理',
+    'iPod 相册',
+    'iPod 设置',
+    '设置',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return InfoCard(
+      child: Row(
+        children: <Widget>[
+          const Icon(Icons.home_outlined, size: 20),
+          const SizedBox(width: 10),
+          const Text('默认打开'),
+          const SizedBox(width: 16),
+          Expanded(
+            child: DropdownButton<int>(
+              isExpanded: true,
+              value: value,
+              onChanged: busy
+                  ? null
+                  : (next) => next == null ? null : onChanged(next),
+              items: [
+                for (var i = 0; i < pages.length; i++)
+                  DropdownMenuItem(value: i, child: Text(pages[i])),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MigrationSection extends StatelessWidget {
+  const _MigrationSection({
+    required this.info,
+    required this.busy,
+    required this.onTransfer,
+    required this.onDelete,
+  });
+
+  final AppDataMigrationInfo? info;
+  final bool busy;
+  final VoidCallback onTransfer;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final available = info?.available == true;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const SectionTitle(title: '数据转移', subtitle: '将旧包名下的应用数据复制到当前版本'),
+        const SizedBox(height: 4),
+        InfoCard(
+          title: available ? '检测到旧版本数据' : '未检测到旧版本数据',
+          subtitle: available
+              ? '会复制账号、平台缓存、下载记录、转换文件和应用设置；旧数据不会删除。'
+              : '旧包名数据目录不存在，或已经完成转移。',
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              SizedBox(
+                width: 430,
+                child: Text(
+                  info?.sourcePaths.isNotEmpty == true
+                      ? info!.sourcePaths
+                      : '未找到旧版本数据目录',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontFamily: 'Consolas',
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy || !available ? null : onTransfer,
+                icon: const Icon(Icons.drive_file_move_outlined, size: 17),
+                label: const Text('立即转移'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy || !available ? null : onDelete,
+                icon: const Icon(Icons.delete_outline, size: 17),
+                label: const Text('删除旧数据'),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -579,191 +853,6 @@ class _CacheSection extends StatelessWidget {
             Text(
               '下载记录 ${data.records} 条，与磁盘一致。',
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-// ──────────────────────────────────────────────────────────────────────
-// 设备信息
-// ──────────────────────────────────────────────────────────────────────
-
-class _DeviceSection extends StatelessWidget {
-  const _DeviceSection({required this.info});
-
-  final DeviceInfo? info;
-
-  @override
-  Widget build(BuildContext context) {
-    final data = info;
-    if (data == null) {
-      return const Notice(icon: Icons.info_outline, text: '还没有设备信息。点右上角刷新试试。');
-    }
-    if (!data.connected) {
-      return Notice(
-        icon: Icons.usb_off,
-        title: data.error.isEmpty ? '未检测到 iPod' : data.error,
-        text: data.hint.isEmpty
-            ? '请确认数据线插好、iPod 已解锁，然后在「此电脑」里能看到它的盘符。'
-            : data.hint,
-      );
-    }
-
-    return Column(
-      children: <Widget>[
-        _IdentityCard(info: data),
-        const SizedBox(height: 14),
-        if (data.storage != null) ...<Widget>[
-          _StorageCard(storage: data.storage!),
-          const SizedBox(height: 14),
-        ],
-        if (data.content != null) _ContentCard(content: data.content!),
-      ],
-    );
-  }
-}
-
-class _IdentityCard extends StatelessWidget {
-  const _IdentityCard({required this.info});
-
-  final DeviceInfo info;
-
-  @override
-  Widget build(BuildContext context) {
-    final id = info.identity!;
-    return InfoCard(
-      title: '身份',
-      rows: <InfoRow>[
-        InfoRow(
-          '设备名',
-          id.name,
-          editable: info.canEdit('name'),
-          note: info.canEdit('name') ? '存在数据库里，可改' : null,
-        ),
-        InfoRow('型号', id.modelNumber),
-        InfoRow('型号全称', id.displayName),
-        InfoRow('系列', id.family),
-        InfoRow('世代', id.generation),
-        InfoRow('颜色', id.color),
-        InfoRow('序列号', id.serial, note: '硬件信息，只读'),
-        InfoRow('FireWire GUID', id.firewireGuid, note: '硬件信息，只读', mono: true),
-        InfoRow(
-          '签名方案',
-          id.checksum,
-          note: id.isSupported ? '本工具已验证支持' : '方案未验证',
-        ),
-        InfoRow('挂载点', id.mountPoint, mono: true),
-      ],
-    );
-  }
-}
-
-class _StorageCard extends StatelessWidget {
-  const _StorageCard({required this.storage});
-
-  final DeviceStorage storage;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InfoCard(
-      title: '存储空间',
-      subtitle: '音乐占用之外的部分是系统文件、封面库等',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Text(
-                storage.totalText,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '总量',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '已用 ${storage.usedText} · 可用 ${storage.freeText}',
-                style: const TextStyle(fontSize: 13),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: storage.fraction,
-              minHeight: 8,
-              backgroundColor: scheme.surfaceContainerHighest,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '已用 ${storage.usedPercent.toStringAsFixed(1)}%',
-            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: <Widget>[
-              const Icon(Icons.library_music_outlined, size: 16),
-              const SizedBox(width: 6),
-              const Text('音乐占用', style: TextStyle(fontSize: 13)),
-              const Spacer(),
-              Text(
-                storage.musicText,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ContentCard extends StatelessWidget {
-  const _ContentCard({required this.content});
-
-  final DeviceContent content;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InfoCard(
-      title: '内容统计',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Wrap(
-            spacing: 26,
-            runSpacing: 12,
-            children: <Widget>[
-              Stat('曲目', '${content.tracks}', unit: '首'),
-              Stat('专辑', '${content.albums}', unit: '张'),
-              Stat('艺人', '${content.artists}', unit: '位'),
-              Stat('总时长', content.durationText),
-              Stat('播放列表', '${content.playlists}', unit: '个'),
-            ],
-          ),
-          if (content.playlistNames.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 14),
-            Text(
-              content.playlistNames.join('、'),
-              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
             ),
           ],
         ],

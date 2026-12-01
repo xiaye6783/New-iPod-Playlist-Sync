@@ -73,13 +73,14 @@ const String kExternalBackendEnv = 'IPOD_MANAGER_EXTERNAL_BACKEND';
 /// 传给嵌入 Python 的环境变量名，跟 `app/python/main.py` 里的常量对齐。
 const String _kPortEnv = 'IPOD_MANAGER_PORT';
 const String _kDataDirEnv = 'IPOD_MANAGER_DATA_DIR';
+
 /// bundle 目录（exe 所在目录）。Python 侧靠它找到自带的 node + 网易云 API——
 /// **不能让它用 `sys.executable` 推**：嵌入环境里那是打包机的路径。
 const String _kBundleDirEnv = 'IPOD_MANAGER_BUNDLE_DIR';
 
 class BackendService extends ChangeNotifier {
   BackendService({required this.port, BackendMode? mode})
-      : mode = mode ?? resolveMode();
+    : mode = mode ?? resolveMode();
 
   final int port;
 
@@ -210,7 +211,10 @@ class BackendService extends ChangeNotifier {
 
     // exe 所在目录 = bundle 根。自带的东西（node 运行时、网易云 API）都在它下面。
     // 由**这边**算好传下去，别让 Python 猜。
-    final bundleDir = File(Platform.resolvedExecutable).parent.path;
+    final executableDir = File(Platform.resolvedExecutable).parent.path;
+    final bundleDir = Platform.isMacOS
+        ? path.normalize(path.join(executableDir, '..', 'Resources'))
+        : executableDir;
     _log('[启动器] bundle 目录：$bundleDir');
 
     try {
@@ -371,8 +375,10 @@ class BackendService extends ChangeNotifier {
     if (mode == BackendMode.embedded) {
       phase = BackendPhase.stopped;
       message = '内置后端随应用一起退出';
-      _log('[启动器] 嵌入模式下后端跑在本进程里，停不了——退出应用才是真的停。'
-          '（想单独重启后端：设 IPOD_MANAGER_EXTERNAL_BACKEND=1 走外挂模式）');
+      _log(
+        '[启动器] 嵌入模式下后端跑在本进程里，停不了——退出应用才是真的停。'
+        '（想单独重启后端：设 IPOD_MANAGER_EXTERNAL_BACKEND=1 走外挂模式）',
+      );
       _notify();
       return;
     }
@@ -417,8 +423,10 @@ class BackendService extends ChangeNotifier {
   /// 我们本来就不该杀别人的进程）。
   Future<bool> restart() async {
     if (mode == BackendMode.embedded) {
-      _log('[启动器] 嵌入模式无法单独重启后端（Python 在本进程里）。'
-          '请重启应用；需要频繁重启 Python 就用 IPOD_MANAGER_EXTERNAL_BACKEND=1。');
+      _log(
+        '[启动器] 嵌入模式无法单独重启后端（Python 在本进程里）。'
+        '请重启应用；需要频繁重启 Python 就用 IPOD_MANAGER_EXTERNAL_BACKEND=1。',
+      );
       // 还能探测一下：端口通就说明它其实活着，别让用户以为坏了
       final client = _probe;
       final alive = await client.health();

@@ -326,6 +326,8 @@ def web_ctx(tmp_path: Path, web_store: StateStore) -> WebContext:
         store=web_store,
         jobs=JobManager(),
         cache_dir=tmp_path / "cache",
+        qq_store=StateStore(tmp_path / "qqmusic-state.db"),
+        qq_cache_dir=tmp_path / "qqmusic-cache",
     )
 
 

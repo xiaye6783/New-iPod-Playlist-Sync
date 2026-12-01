@@ -20,18 +20,29 @@ Map<String, dynamic> scanJson({
   Map<String, dynamic>? orphans,
   Map<String, dynamic>? broken,
   Map<String, dynamic>? strayTemp,
-}) =>
-    <String, dynamic>{
-      'db_tracks': 148,
-      'disk_files': 150,
-      'clean': false,
-      'summary': '2 个孤儿文件（155.4 MB）',
-      'orphans': orphans ??
-          <String, dynamic>{'count': 0, 'bytes': 0, 'size_text': '0 B', 'items': []},
-      'broken': broken ??
-          <String, dynamic>{'count': 0, 'bytes': 0, 'size_text': '0 B', 'items': []},
-      'stray_temp': strayTemp ?? <String, dynamic>{'count': 0, 'items': []},
-    };
+}) => <String, dynamic>{
+  'db_tracks': 148,
+  'disk_files': 150,
+  'clean': false,
+  'summary': '2 个孤儿文件（155.4 MB）',
+  'orphans':
+      orphans ??
+      <String, dynamic>{
+        'count': 0,
+        'bytes': 0,
+        'size_text': '0 B',
+        'items': [],
+      },
+  'broken':
+      broken ??
+      <String, dynamic>{
+        'count': 0,
+        'bytes': 0,
+        'size_text': '0 B',
+        'items': [],
+      },
+  'stray_temp': strayTemp ?? <String, dynamic>{'count': 0, 'items': []},
+};
 
 void main() {
   group('RepairCleanResult', () {
@@ -53,15 +64,13 @@ void main() {
       expect(result.cleaned, 2);
       expect(result.notes, hasLength(2));
       expect(result.errors, 1);
-      expect(
-        result.hasFailure,
-        isTrue,
-        reason: '断链重写校验失败必须算失败，否则完成页会给绿勾',
-      );
+      expect(result.hasFailure, isTrue, reason: '断链重写校验失败必须算失败，否则完成页会给绿勾');
     });
 
     test('kinds 缺字段 / 形状不对时退化成「没有失败项」，不抛', () {
-      final result = RepairCleanResult.fromJson(<String, dynamic>{'cleaned': 0});
+      final result = RepairCleanResult.fromJson(<String, dynamic>{
+        'cleaned': 0,
+      });
 
       expect(result.errors, 0);
       expect(result.hasFailure, isFalse);
@@ -91,43 +100,43 @@ void main() {
     test('★ 64 位无符号 id 以字符串承载，不能被截断成负数', () {
       // iPod 的持久 ID 是随机 64 位**无符号**数，真机里超过 2^63-1 的一抓
       // 一大把。当 JSON 数字发出去，Dart 的有符号 int 会静默溢出成负数。
-      const big = '10987654321098765432';   // > 2^63-1 = 9223372036854775807
+      const big = '10987654321098765432'; // > 2^63-1 = 9223372036854775807
 
-      final scan = RepairScan.fromJson(scanJson(
-        broken: <String, dynamic>{
-          'count': 1,
-          'bytes': 1024,
-          'size_text': '1.0 KB',
-          'items': <Map<String, dynamic>>[
-            <String, dynamic>{
-              'id': big,
-              'title': '测试歌曲',
-              'artist': '歌手',
-              'rel': 'iPod_Control/Music/F00/AB12.m4a',
-              'size_text': '1.0 KB',
-            },
-          ],
-        },
-      ));
+      final scan = RepairScan.fromJson(
+        scanJson(
+          broken: <String, dynamic>{
+            'count': 1,
+            'bytes': 1024,
+            'size_text': '1.0 KB',
+            'items': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'id': big,
+                'title': '测试歌曲',
+                'artist': '歌手',
+                'rel': 'iPod_Control/Music/F00/AB12.m4a',
+                'size_text': '1.0 KB',
+              },
+            ],
+          },
+        ),
+      );
 
       expect(scan.broken.broken.single.id, big);
       // ★ 反过来钉住"为什么必须是字符串"：这个 id 根本塞不进 Dart 的
       // 有符号 64 位 int（tryParse 直接返回 null）。它要是被当数字传来，
       // 界面拿到的就是溢出后的负数，跟设备上的记录对不上。
-      expect(
-        int.tryParse(big),
-        isNull,
-        reason: '这个夹具必须超出 int 范围，否则测不到溢出那条路',
-      );
+      expect(int.tryParse(big), isNull, reason: '这个夹具必须超出 int 范围，否则测不到溢出那条路');
     });
 
     test('items 缺字段时退化成空串/默认值，不抛', () {
-      final scan = RepairScan.fromJson(scanJson(
-        broken: <String, dynamic>{
-          'count': 1,
-          'items': <Map<String, dynamic>>[<String, dynamic>{}],
-        },
-      ));
+      final scan = RepairScan.fromJson(
+        scanJson(
+          broken: <String, dynamic>{
+            'count': 1,
+            'items': <Map<String, dynamic>>[<String, dynamic>{}],
+          },
+        ),
+      );
 
       final track = scan.broken.broken.single;
       expect(track.id, '');
@@ -135,9 +144,9 @@ void main() {
     });
 
     test('items 不是列表时当成空，不抛', () {
-      final scan = RepairScan.fromJson(scanJson(
-        orphans: <String, dynamic>{'count': 3, 'items': 'oops'},
-      ));
+      final scan = RepairScan.fromJson(
+        scanJson(orphans: <String, dynamic>{'count': 3, 'items': 'oops'}),
+      );
 
       expect(scan.orphans.count, 3);
       expect(scan.orphans.orphans, isEmpty);
@@ -146,13 +155,15 @@ void main() {
 
   group('ApiClient 的修复接口', () {
     ApiClient apiWith(dynamic Function(http.Request) reply) => ApiClient(
-          baseUrl: 'http://test',
-          httpClient: MockClient((request) async => http.Response(
-                jsonEncode(reply(request)),
-                200,
-                headers: <String, String>{'content-type': 'application/json'},
-              )),
-        );
+      baseUrl: 'http://test',
+      httpClient: MockClient(
+        (request) async => http.Response(
+          jsonEncode(reply(request)),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        ),
+      ),
+    );
 
     test('★ repairScan 遇到 ok:false 要抛，不能静默返回空 jobId', () {
       // 不抛的话调用方拿着空 jobId 的 _watch 永远不轮询，
@@ -169,10 +180,7 @@ void main() {
         (_) => <String, dynamic>{'ok': false, 'message': '没有勾选任何要清理的内容'},
       );
 
-      expect(
-        api.repairClean(orphans: true),
-        throwsA(isA<ApiException>()),
-      );
+      expect(api.repairClean(orphans: true), throwsA(isA<ApiException>()));
     });
 
     test('ok:true 时正常返回作业 id', () async {

@@ -1,6 +1,19 @@
 # ipod_manager
 
-iPod Classic 音乐管理与网易云同步工具
+iPod Classic 音乐管理与网易云同步工具，支持 Windows 和 macOS 桌面端。
+
+## macOS
+
+在安装 Flutter 和 Xcode 后执行：
+
+```bash
+flutter pub get
+flutter run -d macos
+flutter build macos --release
+```
+
+macOS 的文件选择和 Finder 定位功能使用系统原生 `osascript` / `open` 命令，
+不依赖 Windows PowerShell 或 Explorer。
 
 ## Getting Started
 

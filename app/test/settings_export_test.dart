@@ -7,6 +7,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -19,8 +20,7 @@ import 'package:ipod_manager/state/app_state.dart';
 import 'package:ipod_manager/theme.dart';
 
 /// 默认路径长这样：在「文档」目录里，带时间戳。
-const String exportedPath =
-    r'C:\Temp\iPod管理器诊断-20260920-091500.txt';
+const String exportedPath = r'C:\Temp\iPod管理器诊断-20260920-091500.txt';
 
 class Recorder {
   final List<String> paths = <String>[];
@@ -77,6 +77,7 @@ ApiClient fakeApi(
             'jobs': <Map<String, dynamic>>[],
           });
         case '/api/account/list':
+        case '/api/qqmusic/account/list':
           return ok(<String, dynamic>{'accounts': <Map<String, dynamic>>[]});
         case '/api/settings':
           return ok(<String, dynamic>{
@@ -88,6 +89,7 @@ ApiClient fakeApi(
             ],
           });
         case '/api/cache':
+        case '/api/qqmusic/cache':
           return ok(<String, dynamic>{
             'dir': '.ncm/cache',
             'files': 0,
@@ -137,7 +139,20 @@ Future<void> settle(WidgetTester tester, {int times = 12}) async {
 
 /// 滚到底下的"后端"那一组。导出按钮在那儿。
 Future<void> scrollToBackend(WidgetTester tester) async {
-  await tester.drag(find.byType(ListView), const Offset(0, -4000));
+  await tester.scrollUntilVisible(
+    find.text('导出诊断记录'),
+    500,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await settle(tester);
+}
+
+Future<void> scrollToAbout(WidgetTester tester) async {
+  await tester.scrollUntilVisible(
+    find.text('iPod Playlist Sync'),
+    500,
+    scrollable: find.byType(Scrollable).first,
+  );
   await settle(tester);
 }
 
@@ -211,7 +226,72 @@ void main() {
 
     testWidgets('★ 下载页上没有导出按钮了', (tester) async {
       await pumpSettings(tester, fakeApi(Recorder()));
+      await scrollToBackend(tester);
       expect(find.text('导出诊断记录'), findsWidgets, reason: '设置页得有入口');
+    });
+  });
+
+  group('关于应用', () {
+    const channel = MethodChannel('com.ipodplaylistsync/about_audio');
+
+    testWidgets('显示产品说明和完整免责声明', (tester) async {
+      await pumpSettings(tester, fakeApi(Recorder()));
+      await scrollToAbout(tester);
+
+      expect(find.text('关于应用'), findsOneWidget);
+      expect(find.text('iPod Playlist Sync'), findsOneWidget);
+      expect(find.text('免责声明'), findsOneWidget);
+      expect(find.textContaining('禁止商业用途；严禁用于盗版传播'), findsOneWidget);
+      expect(find.textContaining('本工具不提供、不内置、不分发任何音乐内容'), findsOneWidget);
+      expect(find.textContaining('因使用本软件产生的一切后果由使用者承担'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('about-app-icon')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('应用图标'), findsNothing);
+      expect(find.text('0.4.0'), findsOneWidget);
+    });
+
+    testWidgets('每阶段点击八次分别开始和停止音频', (tester) async {
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call.method);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+
+      await pumpSettings(tester, fakeApi(Recorder()));
+      await scrollToAbout(tester);
+      final icon = find.byKey(const ValueKey<String>('about-app-icon'));
+
+      for (var i = 0; i < 8; i++) {
+        await tester.tap(icon);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      expect(calls, <String>['play']);
+      expect(
+        find.descendant(of: icon, matching: find.byType(ColorFiltered)),
+        findsOneWidget,
+        reason: '彩蛋启动后图标必须变红',
+      );
+
+      for (var i = 0; i < 8; i++) {
+        await tester.tap(icon);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      expect(calls, <String>['play', 'stop']);
+      expect(
+        find.descendant(of: icon, matching: find.byType(ColorFiltered)),
+        findsNothing,
+        reason: '第二组八次点击后图标必须恢复',
+      );
     });
   });
 }

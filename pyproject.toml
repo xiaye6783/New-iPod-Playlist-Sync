@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ipod-cli"
-version = "0.3.2"
+version = "0.4.0"
 description = "Minimal iPod Classic song import/export tool. Trimmed from iOpenPod (MIT)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -17,6 +17,9 @@ dependencies = [
     "tzdata>=2024.1",
     "fastapi>=0.141.1",
     "uvicorn>=0.53.0",
+    "qqmusic-api-python==0.9.0",
+    # 48.x provides a macOS universal2 wheel; 50.x dropped the Intel slice.
+    "cryptography==48.0.1",
 ]
 
 [project.scripts]
@@ -42,7 +45,7 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 320
 target-version = "py311"
-extend-exclude = ["src/iopenpod"]
+extend-exclude = ["src/iopenpod", "src/ipod_cli/media_unlock"]
 
 [tool.ruff.lint]
 select = ["B", "E", "F", "I", "UP"]

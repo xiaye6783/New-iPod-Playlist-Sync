@@ -29,6 +29,7 @@ _STRING_FIELD_BY_DICT_KEY = {
     "Comment": "comment",
     "Category": "category",
     "Grouping": "grouping",
+    "Lyrics": "lyrics",
     "filetype": "filetype",
 }
 
@@ -75,6 +76,7 @@ class Track:
     comment: str = ""
     category: str = ""
     grouping: str = ""
+    lyrics: str = ""
     filetype: str = ""
 
     size: int = 0               # 字节

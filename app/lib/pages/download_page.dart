@@ -97,20 +97,20 @@ class _TaskTabState extends State<_TaskTab> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('取消下载'),
+        title: const Text('取消任务'),
         content: Text(
           '确定要取消「${job.title}」吗？\n\n'
-          '取消是干净的：会在当前这一首处理完之后停下，不会留下半截文件。',
+          '任务会在当前项目处理完后停止，不会留下未完成的输出文件。',
           style: const TextStyle(height: 1.6),
         ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('继续下载'),
+            child: const Text('继续任务'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('取消下载'),
+            child: const Text('取消任务'),
           ),
         ],
       ),
@@ -146,9 +146,9 @@ class _TaskTabState extends State<_TaskTab> {
         padding: EdgeInsets.all(18),
         child: Notice(
           icon: Icons.download_done_outlined,
-          text: '还没有跑过下载或同步。\n'
-              '到「歌单」页挑一个歌单，勾几首或者整单下下来 —— '
-              '下载和同步的进度都会显示在这里。',
+          text:
+              '还没有运行过下载、导入、同步或格式转换任务。\n'
+              '任务开始后，当前阶段、逐项结果和失败原因都会显示在这里。',
         ),
       );
     }
@@ -179,14 +179,14 @@ class _TaskTabState extends State<_TaskTab> {
             icon: Icons.info_outline,
             text: job.kind == 'sync' && job.state == 'done'
                 ? '这次同步没有下载任何歌（歌都在本地了），直接写进了 iPod。\n'
-                  '逐首清单只在「下载」那一环产生；写入的情况看上面的任务卡片。'
+                      '逐首清单只在「下载」那一环产生；写入的情况看上面的任务卡片。'
                 : '这次任务没有逐首记录。\n失败的曲目会列在上面。',
             color: StatusColors.idle,
           )
         else
           const Notice(
             icon: Icons.hourglass_top,
-            text: '这个任务还没开始下歌，稍等一下就有清单了。',
+            text: '这个任务还没开始处理文件，稍等一下就有清单了。',
             color: StatusColors.warn,
           ),
       ],
@@ -204,7 +204,7 @@ class _TaskTabState extends State<_TaskTab> {
           ? null
           : OutlinedButton.icon(
               icon: const Icon(Icons.stop_circle_outlined, size: 17),
-              label: const Text('取消下载'),
+              label: const Text('取消任务'),
               onPressed: () => _cancel(job),
             ),
       child: Column(
@@ -324,9 +324,7 @@ class _TaskTabState extends State<_TaskTab> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    job.stage.contains('写入') || job.stage.contains('数据库')
-                        ? '正在处理：${job.current}'
-                        : '正在下载：${job.current}',
+                    '${job.runningVerb}：${job.current}',
                     style: const TextStyle(fontSize: 12.5),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -342,14 +340,14 @@ class _TaskTabState extends State<_TaskTab> {
                 Stat(
                   '成功',
                   '${job.itemsDone}',
-                  unit: '首',
+                  unit: '项',
                   color: StatusColors.ok,
                 ),
                 if (job.itemsFailed > 0)
                   Stat(
                     '失败',
                     '${job.itemsFailed}',
-                    unit: '首',
+                    unit: '项',
                     color: StatusColors.error,
                   ),
                 Stat('耗时', _duration(job.elapsed)),
@@ -362,7 +360,7 @@ class _TaskTabState extends State<_TaskTab> {
               icon: Icons.hourglass_top,
               text:
                   '前面还有 ${snapshot.queued} 个任务在排队，这个要等它们跑完。'
-                  '后端是串行的——不并发是刻意的，网易云高频请求会封号。',
+                  '任务会串行执行，以保护账号状态和 iPod 数据完整性。',
               color: StatusColors.warn,
             ),
           ],
@@ -382,10 +380,10 @@ class _TaskTabState extends State<_TaskTab> {
 
   Widget _itemList(JobInfo job) {
     return InfoCard(
-      title: '本次歌单',
+      title: '本次任务',
       // 成功/失败都写全，别让用户自己数
       subtitle:
-          '共 ${job.items.length} 首'
+          '共 ${job.items.length} 项'
           ' · 成功 ${job.itemsDone}'
           '${job.itemsFailed > 0 ? ' · 失败 ${job.itemsFailed}' : ''}',
       child: Column(

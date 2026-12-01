@@ -18,6 +18,16 @@ import 'models.dart';
 /// 默认端口。避开 3000（Remotion Studio）和 4000（网易云 API）。
 const int kDefaultBackendPort = 8765;
 
+enum MusicPlatform {
+  netease('网易云', '/api'),
+  qqmusic('QQ 音乐', '/api/qqmusic');
+
+  const MusicPlatform(this.label, this.apiPrefix);
+
+  final String label;
+  final String apiPrefix;
+}
+
 /// 后端地址只可能是本机——这个后端能改 iPod 数据库，
 /// 绑到局域网就是灾难。所以地址写死回环，不给配置项。
 String backendBaseUrl({int port = kDefaultBackendPort}) =>
@@ -69,24 +79,45 @@ class ApiClient {
   Future<DeviceInfo> device() async =>
       DeviceInfo.fromJson(await _get('/api/device'));
 
+  Future<String> renameDevice(String name) async {
+    final json = await _put('/api/device/name', body: {'name': name});
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<String> ejectDevice() async {
+    final json = await _post('/api/device/eject');
+    return json['message']?.toString() ?? 'iPod 已安全弹出。';
+  }
+
   // ── 账号 ──────────────────────────────────────────────────────────
 
-  Future<LoginState> loginState({bool withImage = false}) async =>
-      LoginState.fromJson(
-        await _get('/api/account/login?with_image=$withImage'),
-      );
+  Future<LoginState> loginState({
+    bool withImage = false,
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async => LoginState.fromJson(
+    await _get('${platform.apiPrefix}/account/login?with_image=$withImage'),
+  );
 
   /// 开始扫码登录。已经在登录中时会拿到**同一个**会话（不会顶掉）。
   ///
   /// 这个调用会等到后端把二维码取回来才返回，所以超时给得比一般的久。
-  Future<LoginState> startLogin() async => LoginState.fromJson(
-    await _post('/api/account/login', timeout: const Duration(seconds: 40)),
+  Future<LoginState> startLogin({
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async => LoginState.fromJson(
+    await _post(
+      '${platform.apiPrefix}/account/login',
+      timeout: const Duration(seconds: 40),
+    ),
   );
 
-  Future<void> cancelLogin() async => _post('/api/account/login/cancel');
+  Future<void> cancelLogin({
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async => _post('${platform.apiPrefix}/account/login/cancel');
 
-  Future<List<AccountItem>> accounts() async {
-    final json = await _get('/api/account/list');
+  Future<List<AccountItem>> accounts({
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async {
+    final json = await _get('${platform.apiPrefix}/account/list');
     final list = json['accounts'];
     if (list is! List) return const <AccountItem>[];
     return list
@@ -94,13 +125,29 @@ class ApiClient {
         .toList();
   }
 
-  Future<String> useAccount(int uid) async {
-    final json = await _post('/api/account/use', body: {'uid': uid});
+  /// 读取各平台是否已经完成登录。只读本地状态，不触发平台网络请求。
+  Future<PlatformLoginStatus> platformLoginStatus() async =>
+      PlatformLoginStatus.fromJson(await _get('/api/platforms/status'));
+
+  Future<String> useAccount(
+    int uid, {
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async {
+    final json = await _post(
+      '${platform.apiPrefix}/account/use',
+      body: {'uid': uid},
+    );
     return json['message']?.toString() ?? '已切换';
   }
 
-  Future<String> removeAccount(int uid) async {
-    final json = await _post('/api/account/remove', body: {'uid': uid});
+  Future<String> removeAccount(
+    int uid, {
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async {
+    final json = await _post(
+      '${platform.apiPrefix}/account/remove',
+      body: {'uid': uid},
+    );
     return json['message']?.toString() ?? '已移除';
   }
 
@@ -121,11 +168,14 @@ class ApiClient {
     return json['message']?.toString() ?? '已保存';
   }
 
-  Future<CacheInfo> cache() async =>
-      CacheInfo.fromJson(await _get('/api/cache'));
+  Future<CacheInfo> cache({
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async => CacheInfo.fromJson(await _get('${platform.apiPrefix}/cache'));
 
-  Future<String> clearCache() async {
-    final json = await _post('/api/cache/clear');
+  Future<String> clearCache({
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async {
+    final json = await _post('${platform.apiPrefix}/cache/clear');
     return json['message']?.toString() ?? '已清空';
   }
 
@@ -182,15 +232,22 @@ class ApiClient {
     return json['message']?.toString() ?? '已请求取消';
   }
 
+  Future<String> cancelQueuedJobs() async {
+    final json = await _post('/api/jobs/cancel-queued');
+    return json['message']?.toString() ?? '已取消排队任务';
+  }
+
   // ── 歌单 ──────────────────────────────────────────────────────────
 
-  Future<PlaylistList> playlists({bool refresh = false}) async =>
-      PlaylistList.fromJson(
-        await _get(
-          '/api/playlists?refresh=$refresh',
-          timeout: const Duration(seconds: 40),
-        ),
-      );
+  Future<PlaylistList> playlists({
+    bool refresh = false,
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async => PlaylistList.fromJson(
+    await _get(
+      '${platform.apiPrefix}/playlists?refresh=$refresh',
+      timeout: const Duration(seconds: 40),
+    ),
+  );
 
   Future<PlaylistSongs> playlistSongs(
     int playlistId, {
@@ -198,9 +255,10 @@ class ApiClient {
     int size = 50,
     String status = 'all',
     String search = '',
+    MusicPlatform platform = MusicPlatform.netease,
   }) async => PlaylistSongs.fromJson(
     await _get(
-      '/api/playlists/$playlistId/songs'
+      '${platform.apiPrefix}/playlists/$playlistId/songs'
       '?page=$page&size=$size&status=$status'
       '&search=${Uri.encodeQueryComponent(search)}',
       timeout: const Duration(seconds: 40),
@@ -213,9 +271,10 @@ class ApiClient {
   Future<List<int>> playlistIds(
     int playlistId, {
     String status = 'pending',
+    MusicPlatform platform = MusicPlatform.netease,
   }) async {
     final json = await _get(
-      '/api/playlists/$playlistId/ids?status=$status',
+      '${platform.apiPrefix}/playlists/$playlistId/ids?status=$status',
       timeout: const Duration(seconds: 40),
     );
     final raw = json['ids'];
@@ -233,9 +292,10 @@ class ApiClient {
     int limit = 0,
     bool push = false,
     Set<int>? songIds,
+    MusicPlatform platform = MusicPlatform.netease,
   }) async => PlanPreview.fromJson(
     await _post(
-      '/api/playlists/$playlistId/plan',
+      '${platform.apiPrefix}/playlists/$playlistId/plan',
       body: <String, dynamic>{
         'limit': limit,
         'push': push,
@@ -253,9 +313,10 @@ class ApiClient {
     int limit = 0,
     bool push = false,
     Set<int>? songIds,
+    MusicPlatform platform = MusicPlatform.netease,
   }) async {
     final json = await _post(
-      '/api/playlists/$playlistId/download',
+      '${platform.apiPrefix}/playlists/$playlistId/download',
       body: <String, dynamic>{
         'limit': limit,
         'push': push,
@@ -279,9 +340,10 @@ class ApiClient {
   Future<String> removeCacheEntries(
     List<int> songIds, {
     bool deleteFiles = true,
+    MusicPlatform platform = MusicPlatform.netease,
   }) async {
     final json = await _post(
-      '/api/cache/remove',
+      '${platform.apiPrefix}/cache/remove',
       body: <String, dynamic>{'song_ids': songIds, 'delete_files': deleteFiles},
     );
     return json['job_id']?.toString() ?? '';
@@ -311,8 +373,14 @@ class ApiClient {
         ),
       );
 
-  Future<String> importFiles(List<String> paths) async {
-    final json = await _post('/api/library/import', body: {'paths': paths});
+  Future<String> importFiles(
+    List<String> paths, {
+    String conflictPolicy = 'skip',
+  }) async {
+    final json = await _post(
+      '/api/library/import',
+      body: {'paths': paths, 'conflict_policy': conflictPolicy},
+    );
     return json['job_id']?.toString() ?? '';
   }
 
@@ -333,6 +401,215 @@ class ApiClient {
     final json = await _post(
       '/api/library/remove',
       body: {'ids': ids, 'preview_id': previewId},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<String> editIpodTrack({
+    required String dbId,
+    required String title,
+    required String artist,
+    required String album,
+    required int year,
+    String releaseDate = '',
+    required String lyrics,
+    String coverPath = '',
+  }) async {
+    final json = await _put(
+      '/api/library/track',
+      body: {
+        'db_id': dbId,
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'year': year,
+        'release_date': releaseDate,
+        'lyrics': lyrics,
+        'cover_path': coverPath,
+      },
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<Map<String, dynamic>> readLyrics(String path) =>
+      _get('/api/library/lyrics?path=${Uri.encodeQueryComponent(path)}');
+
+  Future<Map<String, dynamic>> photos({String kind = 'photo'}) async =>
+      await _get('/api/photos?kind=${Uri.encodeQueryComponent(kind)}');
+
+  Future<Map<String, dynamic>> photoImportPreview(
+    List<String> paths, {
+    String kind = 'photo',
+  }) async => await _post(
+    '/api/photos/import/preview',
+    body: {'paths': paths, 'kind': kind},
+  );
+
+  Future<String> importPhotos(
+    List<String> paths, {
+    String kind = 'photo',
+    String conflictPolicy = 'skip',
+  }) async {
+    final json = await _post(
+      '/api/photos/import',
+      body: {'paths': paths, 'kind': kind, 'conflict_policy': conflictPolicy},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<Map<String, dynamic>> photoDeletePreview(
+    List<String> ids, {
+    String kind = 'photo',
+  }) async => await _post(
+    '/api/photos/delete/preview',
+    body: {'ids': ids, 'kind': kind},
+  );
+
+  Future<String> deletePhotos(
+    List<String> ids, {
+    required String kind,
+    required String previewId,
+  }) async {
+    final json = await _post(
+      '/api/photos/delete',
+      body: {'ids': ids, 'kind': kind, 'preview_id': previewId},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  // ── 格式转换 ─────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> conversions() => _get('/api/conversions');
+
+  Future<Map<String, dynamic>> conversionPreview(
+    List<String> paths, {
+    required String target,
+    required bool syncAfter,
+  }) => _post(
+    '/api/conversions/preview',
+    body: {'paths': paths, 'target': target, 'sync_after': syncAfter},
+    timeout: const Duration(seconds: 60),
+  );
+
+  Future<String> convertFiles(
+    List<String> paths, {
+    required String target,
+    required bool syncAfter,
+  }) async {
+    final json = await _post(
+      '/api/conversions',
+      body: {'paths': paths, 'target': target, 'sync_after': syncAfter},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<Map<String, dynamic>> conversionDeletePreview(List<String> ids) =>
+      _post('/api/conversions/delete/preview', body: {'ids': ids});
+
+  Future<String> deleteConversions(
+    List<String> ids, {
+    required String previewId,
+  }) async {
+    final json = await _post(
+      '/api/conversions/delete',
+      body: {'ids': ids, 'preview_id': previewId},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<String> syncConversions(List<String> ids) async {
+    final json = await _post('/api/conversions/sync', body: {'ids': ids});
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<void> editConversionItem({
+    required String id,
+    required String title,
+    required String artist,
+    required String album,
+    required String releaseDate,
+    required String lyrics,
+    String coverPath = '',
+  }) async {
+    await _put(
+      '/api/conversions/item',
+      body: {
+        'id': id,
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'release_date': releaseDate,
+        'lyrics': lyrics,
+        'cover_path': coverPath,
+      },
+    );
+  }
+
+  // ── iPod 个人信息 ─────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> deviceContent() => _get('/api/device-content');
+
+  Future<Map<String, dynamic>> deviceContentImportPreview(
+    String kind,
+    List<String> paths,
+  ) => _post(
+    '/api/device-content/import/preview',
+    body: {'kind': kind, 'paths': paths},
+  );
+
+  Future<String> importDeviceContent(String kind, List<String> paths) async {
+    final json = await _post(
+      '/api/device-content/import',
+      body: {'kind': kind, 'paths': paths},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<String> createIpodNote(String title, String content) async {
+    final json = await _post(
+      '/api/device-content/notes',
+      body: {'title': title, 'content': content},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<Map<String, dynamic>> readDeviceContentItem(
+    String kind,
+    String itemId,
+  ) => _get(
+    '/api/device-content/item?kind=${Uri.encodeQueryComponent(kind)}'
+    '&item_id=${Uri.encodeQueryComponent(itemId)}',
+  );
+
+  Future<String> editDeviceContent(
+    String kind,
+    String itemId,
+    String content,
+    String name,
+  ) async {
+    final json = await _post(
+      '/api/device-content/edit',
+      body: {'kind': kind, 'item_id': itemId, 'content': content, 'name': name},
+    );
+    return json['job_id']?.toString() ?? '';
+  }
+
+  Future<Map<String, dynamic>> deviceContentDeletePreview(
+    String kind,
+    List<String> ids,
+  ) => _post(
+    '/api/device-content/delete/preview',
+    body: {'kind': kind, 'ids': ids},
+  );
+
+  Future<String> deleteDeviceContent(
+    String kind,
+    List<String> ids, {
+    required String previewId,
+  }) async {
+    final json = await _post(
+      '/api/device-content/delete',
+      body: {'kind': kind, 'ids': ids, 'preview_id': previewId},
     );
     return json['job_id']?.toString() ?? '';
   }
@@ -488,6 +765,9 @@ class ApiClient {
       final streamed = await _http.send(request).timeout(limit);
       response = await http.Response.fromStream(streamed).timeout(limit);
     } on TimeoutException {
+      if (path == '/api/status') {
+        throw ApiException('状态刷新较慢，正在自动重试；后端服务仍在运行。');
+      }
       throw ApiException(
         '后端响应超时（$path）——它可能正忙。'
         '如果队列里有下载在跑，歌单读取要排在它后面。',

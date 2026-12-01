@@ -14,6 +14,21 @@ from ipod_cli.discovery import (
 )
 
 
+def test_missing_ffmpeg_uses_windows_install_guidance(monkeypatch) -> None:
+    import ipod_cli.transcode as transcode
+
+    monkeypatch.setattr(transcode, "find_ffmpeg", lambda: None)
+    monkeypatch.setattr(transcode.sys, "platform", "win32")
+
+    with pytest.raises(transcode.TranscodeError) as exc_info:
+        transcode.require_ffmpeg()
+
+    message = str(exc_info.value)
+    assert "winget install Gyan.FFmpeg" in message
+    assert "brew install" not in message
+    assert "apt install" not in message
+
+
 class TestProbeMount:
     def test_identifies_classic_from_virtual_ipod(self, ipod_root: Path) -> None:
         device = probe_mount(ipod_root)
@@ -75,7 +90,7 @@ class TestRequireIpod:
             require_ipod(plain)
         message = str(excinfo.value)
         assert "iPod_Control" in message
-        assert "盘符" in message
+        assert "挂载点" in message
 
 
 class TestDeviceInfoBridge:

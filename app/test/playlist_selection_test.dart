@@ -67,7 +67,7 @@ Map<String, dynamic> songsPayload({
         //   status 只说本地（pending / downloaded），device 只说设备。
         //   以前 status 是合成三态，夹具也就跟着合成——测不出"设备上有、
         //   本地没留"到底算哪一档。
-        'status': _localOf(i, onIpod, onIpodNoLocal, downloaded) 
+        'status': _localOf(i, onIpod, onIpodNoLocal, downloaded)
             ? 'downloaded'
             : 'pending',
         'on_ipod': !deviceUnknown && i < onIpod,
@@ -192,7 +192,8 @@ ApiClient fakeApi(
       rec.calls.add((path: '${request.method} ${uri.path}', body: body));
 
       dynamic data;
-      if (uri.path == '/api/playlists') {
+      if (uri.path == '/api/playlists' ||
+          uri.path == '/api/qqmusic/playlists') {
         data = playlistsPayload();
       } else if (uri.path.endsWith('/songs')) {
         data = songsPayload(
@@ -316,6 +317,29 @@ Future<void> pumpPlaylists(WidgetTester tester, ApiClient api) async {
 }
 
 void main() {
+  group('平台隔离', () {
+    testWidgets('切到 QQ 音乐后使用独立接口并清空原选择', (tester) async {
+      final rec = Recorder();
+      await pumpPlaylists(tester, fakeApi(rec));
+
+      await tester.tap(find.text('歌曲1'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 1 首'), findsOneWidget);
+
+      await tester.tap(find.text('QQ 音乐'));
+      await tester.pumpAndSettle();
+
+      expect(rec.paths, contains('GET /api/qqmusic/playlists'));
+      expect(
+        rec.paths.any(
+          (path) => path.contains('/api/qqmusic/playlists/100/songs'),
+        ),
+        isTrue,
+      );
+      expect(find.textContaining('已选'), findsNothing);
+    });
+  });
+
   group('勾选', () {
     testWidgets('点行可以勾上，再点取消', (tester) async {
       await pumpPlaylists(tester, fakeApi(Recorder()));
@@ -601,9 +625,9 @@ void main() {
       );
 
       // ★ 现在两个维度各一个徽章，不再合成一个词：
-    //   "本地没有" + "iPod 上已有" —— 只写"已同步"会让人以为不用管
-    expect(find.text('本地没有'), findsWidgets);
-    expect(find.text('iPod 上已有'), findsWidgets);
+      //   "本地没有" + "iPod 上已有" —— 只写"已同步"会让人以为不用管
+      expect(find.text('本地没有'), findsWidgets);
+      expect(find.text('iPod 上已有'), findsWidgets);
 
       await tester.tap(find.text('歌曲0'));
       await tester.pumpAndSettle();
@@ -812,7 +836,13 @@ void main() {
     testWidgets('汇总行把两维分开报，且不把"判断不了"算成"缺"', (tester) async {
       await pumpPlaylists(
         tester,
-        fakeApi(Recorder(), total: 5, onIpod: 2, downloaded: 1, deviceUnknown: true),
+        fakeApi(
+          Recorder(),
+          total: 5,
+          onIpod: 2,
+          downloaded: 1,
+          deviceUnknown: true,
+        ),
       );
 
       expect(find.textContaining('本地：已下'), findsOneWidget);
@@ -861,7 +891,7 @@ void main() {
 
     testWidgets('需要先下载时会写明「其中需要先下载」', (tester) async {
       final rec = Recorder();
-      await pumpPlaylists(tester, fakeApi(rec));   // alreadyLocal=false
+      await pumpPlaylists(tester, fakeApi(rec)); // alreadyLocal=false
 
       await tester.tap(find.text('歌曲1'));
       await tester.pumpAndSettle();

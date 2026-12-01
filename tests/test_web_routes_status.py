@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import socket
+import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,6 +79,37 @@ class TestHealth:
 
 
 class TestStatus:
+    def test_slow_device_scan_does_not_block_status(
+        self, store: StateStore, monkeypatch,
+    ) -> None:
+        """已连接设备的 diskutil/IOKit 再慢，也不能拖死全局轮询。"""
+        import ipod_web.context as context_module
+
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_scan(_path=None):
+            entered.set()
+            release.wait(5)
+            raise context_module.DeviceNotFoundError("测试结束")
+
+        monkeypatch.setattr(context_module, "require_connected_ipod", slow_scan)
+        slow_ctx = WebContext(store=store, jobs=JobManager())
+        app = create_app(slow_ctx)
+        try:
+            with TestClient(app) as slow_client:
+                assert entered.wait(1)
+                started = time.monotonic()
+                data = slow_client.get("/api/status").json()
+                elapsed = time.monotonic() - started
+
+                assert elapsed < 0.5
+                assert data["ipod"]["detecting"] is True
+                assert "检测" in data["ipod"]["hint"]
+        finally:
+            release.set()
+            slow_ctx.shutdown()
+
     def test_no_device_is_not_an_error(self, ctx, client, monkeypatch) -> None:
         """没插设备是常态，不是错误——返回 200 + 中文引导。"""
         from ipod_cli.discovery import DeviceNotFoundError
@@ -194,6 +228,12 @@ class TestDeviceInfo:
         assert data["error"] == "未检测到 iPod"
         # 引导要具体到"先查什么"，不能只说一句"失败了"
         assert "数据线" in data["hint"]
+        if sys.platform == "darwin":
+            assert "Finder" in data["hint"]
+            assert "文件资源管理器" not in data["hint"]
+        else:
+            assert "文件资源管理器" in data["hint"]
+            assert "Finder" not in data["hint"]
 
     def test_reports_identity_and_storage(self, ctx, client, monkeypatch) -> None:
         monkeypatch.setattr(ctx, "device", lambda: _fake_device(Path("D:/")))
@@ -284,3 +324,91 @@ class TestDurationText:
         from ipod_web.routes.status import _duration_text
 
         assert _duration_text(ms) == expected
+
+
+class TestEject:
+    def test_windows_uses_explorer_eject_and_waits_for_drive_to_disappear(
+        self, ctx, client, monkeypatch,
+    ) -> None:
+        import ipod_web.routes.status as status_module
+
+        device = _fake_device(Path("D:/"))
+        device.has_database = True
+        ctx._publish_device(device)
+        monkeypatch.setattr(ctx, "device", lambda: device)
+        commands: list[list[str]] = []
+
+        def fake_run(command, **_kwargs):
+            commands.append(list(command))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(status_module.sys, "platform", "win32")
+        monkeypatch.setattr(status_module.subprocess, "run", fake_run)
+        monkeypatch.setattr(status_module, "_windows_drive_present", lambda _drive: False)
+
+        response = client.post("/api/device/eject")
+
+        assert response.status_code == 200
+        assert commands[0][:4] == [
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        ]
+        assert "Shell.Application" in commands[0][4]
+        assert ctx.device_snapshot().device is None
+
+    def test_uses_whole_disk_and_ignores_leftover_mount_directory(
+        self, ctx, client, tmp_path, monkeypatch,
+    ) -> None:
+        """成功标准是卷已卸载，不是 /Volumes 下的目录被删除。"""
+        import ipod_web.routes.status as status_module
+
+        mount = tmp_path / "STILL_EXISTS"
+        mount.mkdir()
+        device = _fake_device(mount)
+        device.has_database = True
+        ctx._publish_device(device)
+        monkeypatch.setattr(ctx, "device", lambda: device)
+        commands: list[list[str]] = []
+        info_calls = 0
+
+        def fake_info(_target: str):
+            nonlocal info_calls
+            info_calls += 1
+            if info_calls == 1:
+                return {
+                    "DeviceIdentifier": "disk7s2",
+                    "ParentWholeDisk": "disk7",
+                    "Mounted": True,
+                }
+            return None
+
+        def fake_run(command, **_kwargs):
+            commands.append(list(command))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(status_module.sys, "platform", "darwin")
+        monkeypatch.setattr(status_module, "_diskutil_info", fake_info)
+        monkeypatch.setattr(status_module.subprocess, "run", fake_run)
+
+        response = client.post("/api/device/eject")
+
+        assert response.status_code == 200
+        assert mount.exists()
+        assert ["/usr/sbin/diskutil", "unmountDisk", "/dev/disk7"] in commands
+        assert ["/usr/sbin/diskutil", "eject", "/dev/disk7"] in commands
+        assert ctx.device_snapshot().device is None
+        assert ctx.device_snapshot().scanning is False
+
+    def test_running_job_error_names_the_job(self, ctx, client, monkeypatch) -> None:
+        monkeypatch.setattr(sys, "platform", "darwin")
+        release = threading.Event()
+        ctx.jobs.submit("sync", "正在同步 12 首歌曲", lambda _h: release.wait(5))
+        try:
+            deadline = time.monotonic() + 1
+            while ctx.jobs.running_job is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            response = client.post("/api/device/eject")
+            assert response.status_code == 409
+            assert "正在同步 12 首歌曲" in response.json()["detail"]
+        finally:
+            release.set()
+            ctx.jobs.wait_idle(5)

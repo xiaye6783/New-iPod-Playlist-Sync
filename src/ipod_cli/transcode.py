@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,9 +49,19 @@ class TranscodeOutcome:
 
 def find_ffmpeg() -> str | None:
     """找 ffmpeg 可执行文件。"""
+    bundle = os.environ.get("IPOD_MANAGER_BUNDLE_DIR")
+    if bundle:
+        candidate = Path(bundle) / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
     found = shutil.which("ffmpeg")
     if found:
         return found
+    if sys.platform == "darwin":
+        for base in ("/opt/homebrew/bin", "/usr/local/bin"):
+            candidate = Path(base) / "ffmpeg"
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
     # Windows 上 WinGet 装的 ffmpeg 不一定在 PATH 里，兜一下常见位置
     if os.name == "nt":
         for base in (
@@ -71,12 +82,15 @@ def find_ffmpeg() -> str | None:
 def require_ffmpeg() -> str:
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
+        if sys.platform == "win32":
+            install_hint = "请在 PowerShell 中运行：winget install Gyan.FFmpeg"
+        elif sys.platform == "darwin":
+            install_hint = "请在终端中运行：brew install ffmpeg"
+        else:
+            install_hint = "请使用系统软件包管理器安装 ffmpeg（例如 sudo apt install ffmpeg）。"
         raise TranscodeError(
             "找不到 ffmpeg。需要它来把 FLAC/OGG 等格式转成 iPod 能播的格式。\n"
-            "  安装方式：\n"
-            "    Windows : winget install Gyan.FFmpeg\n"
-            "    macOS   : brew install ffmpeg\n"
-            "    Linux   : sudo apt install ffmpeg"
+            f"{install_hint}"
         )
     return ffmpeg
 

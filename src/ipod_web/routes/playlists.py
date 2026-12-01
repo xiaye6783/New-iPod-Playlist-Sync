@@ -158,7 +158,9 @@ def list_playlists(
 def _load_playlists(ctx: WebContext, handle) -> dict[str, Any]:
     account = ctx.store.active_account()
     if account is None:
-        raise RuntimeError("还没有登录网易云账号，请先到设置里扫码登录")
+        raise RuntimeError(
+            f"还没有登录{ctx.platform_name}账号，请先到“账号”菜单扫码登录"
+        )
 
     client = ctx.client()
     handle.log(f"读取 {account.nickname} 的歌单列表…")
@@ -375,7 +377,9 @@ def _load_tracks(
     """
     account = ctx.store.active_account()
     if account is None:
-        raise RuntimeError("还没有登录网易云账号，请先到设置里扫码登录")
+        raise RuntimeError(
+            f"还没有登录{ctx.platform_name}账号，请先到“账号”菜单扫码登录"
+        )
 
     client = ctx.client()
     handle.log(f"读取「{source.name}」的曲目…")
@@ -532,7 +536,9 @@ def _run_sync(
     """
     account = ctx.store.active_account()
     if account is None:
-        raise RuntimeError("还没有登录网易云账号，请先到设置里扫码登录")
+        raise RuntimeError(
+            f"还没有登录{ctx.platform_name}账号，请先到“账号”菜单扫码登录"
+        )
 
     client = ctx.client()
     level = ctx.get_setting("quality")
@@ -712,7 +718,9 @@ def _run_plan(
 ) -> dict[str, Any]:
     account = ctx.store.active_account()
     if account is None:
-        raise RuntimeError("还没有登录网易云账号，请先到设置里扫码登录")
+        raise RuntimeError(
+            f"还没有登录{ctx.platform_name}账号，请先到“账号”菜单扫码登录"
+        )
 
     library = ctx.library(force=True) if push else None
     client = ctx.client()

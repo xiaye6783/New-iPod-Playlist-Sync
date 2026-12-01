@@ -318,7 +318,7 @@ def plan_sync(
                 plan.items.append(
                     PlannedSong(
                         song=song, action=ACTION_UNAVAILABLE,
-                        reason="无版权或已下架",
+                        reason=url.unavailable_reason or "无版权或已下架",
                     )
                 )
                 continue

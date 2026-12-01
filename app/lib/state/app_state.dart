@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../services/app_preferences.dart';
 
 /// "作业干完了，该重新拉数据了"的信号。
 ///
@@ -52,12 +53,29 @@ class RefreshSignal extends ChangeNotifier {
 }
 
 class AppState extends ChangeNotifier {
-  AppState({required this.api});
+  AppState({required this.api, AppPreferences? preferences})
+    : preferences = preferences ?? AppPreferences();
 
   final ApiClient api;
+  final AppPreferences preferences;
+
+  int defaultTab = 0;
+
+  Future<void> loadPreferences() async {
+    defaultTab = await preferences.defaultTab();
+    notifyListeners();
+  }
+
+  Future<void> setDefaultTab(int index) async {
+    await preferences.setDefaultTab(index);
+    defaultTab = index;
+    notifyListeners();
+  }
 
   /// 顶部状态条的数据。
   AppStatus? status;
+
+  PlatformLoginStatus? platformStatus;
 
   /// 作业队列快照（状态条右侧的"进行中"、下载器页）。
   JobsSnapshot? jobs;
@@ -105,6 +123,11 @@ class AppState extends ChangeNotifier {
       final next = await api.status();
       if (_disposed) return;
       status = next;
+      try {
+        platformStatus = await api.platformLoginStatus();
+      } catch (_) {
+        // 登录状态是辅助信息，短暂网络抖动时保留上一次结果。
+      }
       error = null;
     } on ApiException catch (e) {
       if (_disposed) return;
@@ -173,6 +196,28 @@ class AppState extends ChangeNotifier {
   /// 外部改动数据后（下载完、导入完、删除完）主动刷一次。
   Future<void> refreshNow() async {
     await refreshStatus();
+  }
+
+  /// 弹出成功后立即更新界面，不再用一次设备扫描来“验证”系统已经完成的操作。
+  void markIpodEjected() {
+    final current = status;
+    if (current == null) return;
+    status = AppStatus(
+      ipod: const IpodStatus(
+        connected: false,
+        detecting: false,
+        name: '',
+        tracks: 0,
+        freeText: '',
+        hint: 'iPod 已安全弹出，可以拔出数据线。',
+      ),
+      account: current.account,
+      service: current.service,
+      jobs: current.jobs,
+    );
+    device = null;
+    error = null;
+    notifyListeners();
   }
 
   @override

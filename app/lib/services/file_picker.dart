@@ -1,13 +1,6 @@
 /// 选文件：用系统自带的原生对话框。
 ///
-/// 为什么不用 `file_selector` / `file_picker` 这类包：它们是**原生插件**，
-/// 而 Flutter 在 Windows 上构建插件需要系统开启「开发者模式」
-/// （插件构建要建符号链接）。开发者模式得管理员权限才能开，
-/// 为了选个文件去要权限不值得。
-///
-/// PowerShell 的 `System.Windows.Forms.OpenFileDialog` 是系统自带的，
-/// 什么额外前提都不用。代价是要起一个 PowerShell 进程（约 1 秒），
-/// 对"用户点一下选文件"这个场景完全够用。
+/// Windows 使用 PowerShell，macOS 使用系统 `osascript` 对话框。
 library;
 
 import 'dart:convert';
@@ -27,10 +20,34 @@ const List<String> kAudioExtensions = <String>[
 ];
 
 class FilePickerService {
+  Future<List<String>> pickConvertibleFiles() async {
+    if (!Platform.isMacOS) return pickAudioFiles();
+    return _pickOnMacOS(
+      prompt: '选择要转换的音频或视频文件',
+      types: const <String>['public.audio', 'public.movie', 'public.data'],
+    );
+  }
+
+  Future<List<String>> pickDeviceContentFiles(String kind) async {
+    if (!Platform.isMacOS) return pickAudioFiles();
+    final extension = switch (kind) {
+      'contacts' => 'vcf',
+      'notes' => 'txt',
+      _ => 'ics',
+    };
+    return _pickOnMacOS(prompt: '选择要导入 iPod 的文件', types: <String>[extension]);
+  }
+
   /// 弹出原生多选对话框，返回选中的文件路径（取消则返回空列表）。
   Future<List<String>> pickAudioFiles() async {
+    if (Platform.isMacOS) {
+      return _pickOnMacOS(
+        prompt: '选择要导入 iPod 的音乐文件',
+        types: const <String>['public.audio'],
+      );
+    }
     if (!Platform.isWindows) {
-      throw const FilePickException('目前只支持在 Windows 上选文件');
+      throw const FilePickException('目前只支持在 Windows 和 macOS 上选文件');
     }
 
     final script = File(
@@ -79,6 +96,83 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       } catch (_) {
         // 删不掉无所谓，系统会清 temp
       }
+    }
+  }
+
+  Future<List<String>> pickMediaFiles({required String kind}) async {
+    if (!Platform.isMacOS) return pickAudioFiles();
+    final label = kind == 'video' ? '视频' : '照片';
+    final type = kind == 'video' ? 'public.movie' : 'public.image';
+    final script =
+        '''
+try
+set chosenFiles to choose file with multiple selections allowed ¬
+  with prompt "选择要导入 iPod 的$label" ¬
+  of type {"$type"}
+set output to ""
+repeat with selectedFile in chosenFiles
+set output to output & POSIX path of selectedFile & linefeed
+end repeat
+return output
+on error number -128
+return ""
+end try
+''';
+    final result = await Process.run('osascript', <String>['-e', script]);
+    if (result.exitCode != 0) {
+      throw FilePickException('打开文件对话框失败：${_tail(result.stderr.toString())}');
+    }
+    return result.stdout
+        .toString()
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<String>> pickImageFiles() async {
+    if (!Platform.isMacOS) return <String>[];
+    return _pickOnMacOS(
+      prompt: '选择歌曲封面',
+      types: const <String>['public.image'],
+    );
+  }
+
+  Future<List<String>> _pickOnMacOS({
+    required String prompt,
+    required List<String> types,
+  }) async {
+    final appleTypes = types.map((type) => '"$type"').join(', ');
+    final script =
+        '''
+try
+set chosenFiles to choose file with multiple selections allowed ¬
+  with prompt "$prompt" ¬
+  of type {$appleTypes}
+set output to ""
+repeat with selectedFile in chosenFiles
+  set output to output & POSIX path of selectedFile & linefeed
+end repeat
+return output
+on error number -128
+  return ""
+end try
+''';
+    try {
+      final result = await Process.run('osascript', <String>['-e', script]);
+      if (result.exitCode != 0) {
+        final error = result.stderr.toString();
+        throw FilePickException('打开文件对话框失败：${_tail(error)}');
+      }
+      return result.stdout
+          .toString()
+          .split(RegExp(r'\r?\n'))
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .toList();
+    } catch (error) {
+      if (error is FilePickException) rethrow;
+      throw FilePickException('打开文件对话框失败：$error');
     }
   }
 

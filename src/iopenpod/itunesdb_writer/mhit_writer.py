@@ -38,6 +38,7 @@ from iopenpod.itunesdb_shared.field_base import write_fields, write_generic_head
 from iopenpod.itunesdb_shared.mhit_defs import MHIT_HEADER_SIZE, mhit_header_size_for_version
 
 from .mhod_writer import write_track_mhods
+from ipod_cli.lyrics import lyrics_for_ipod
 
 
 def generate_db_track_id() -> int:
@@ -389,7 +390,8 @@ def write_mhit(track: TrackInfo, track_id: int, db_id_2: int = 0,
     ft = _normalize_filetype(track.filetype)
     filetype_code = FILETYPE_CODES.get(ft, FILETYPE_CODES['mp3'])
     media_type = _resolve_media_type(track, capabilities)
-    has_lyrics = track.has_lyrics or bool(track.lyrics)
+    ipod_lyrics = lyrics_for_ipod(track.lyrics)
+    has_lyrics = track.has_lyrics and bool(ipod_lyrics) or bool(ipod_lyrics)
     title = _text_or_default(track.title, "Unknown Title")
     location = _normalize_ipod_location(track.location)
     length = _u32(track.length)
@@ -416,7 +418,7 @@ def write_mhit(track: TrackInfo, track_id: int, db_id_2: int = 0,
         sort_show=track.sort_show, show_locale=track.show_locale,
         podcast_enclosure_url=track.podcast_enclosure_url,
         podcast_rss_url=track.podcast_rss_url, category=track.category,
-        lyrics=track.lyrics, eq_setting=track.eq_setting,
+        lyrics=ipod_lyrics, eq_setting=track.eq_setting,
         chapter_data=track.chapter_data,
     )
 

@@ -269,8 +269,7 @@ void main() {
   group('空闲', () {
     testWidgets('没下过东西给引导，而不是空白', (tester) async {
       await pumpDownload(tester, fakeApi());
-      expect(find.textContaining('还没有跑过下载或同步'), findsOneWidget);
-      expect(find.textContaining('歌单'), findsWidgets);
+      expect(find.textContaining('还没有运行过下载、导入、同步或格式转换任务'), findsOneWidget);
     });
 
     testWidgets('★ 非下载类作业不显示（备份/环境自检不该混进来）', (tester) async {
@@ -288,11 +287,32 @@ void main() {
         ),
       );
       expect(
-        find.textContaining('还没有跑过下载或同步'),
+        find.textContaining('还没有运行过下载、导入、同步或格式转换任务'),
         findsOneWidget,
         reason: '备份/环境自检混进进度页了',
       );
       expect(find.text('随便'), findsNothing);
+    });
+
+    testWidgets('格式转换任务会显示逐项进度', (tester) async {
+      await pumpDownload(
+        tester,
+        fakeApi(
+          jobs: <Map<String, dynamic>>[
+            job(
+              kind: 'convert_media',
+              title: '转换 1 个文件为 MP3',
+              state: 'running',
+              stage: '转换文件',
+              total: 1,
+              current: '歌曲.ncm',
+              items: <Map<String, dynamic>>[item(1, '歌曲.ncm', 'downloading')],
+            ),
+          ],
+        ),
+      );
+      expect(find.textContaining('转换 1 个文件'), findsWidgets);
+      expect(find.textContaining('正在转换：歌曲.ncm'), findsOneWidget);
     });
   });
 
@@ -319,8 +339,7 @@ void main() {
     testWidgets('顶部汇总写清成功/失败数量', (tester) async {
       await pumpDownload(tester, fakeApi(jobs: finishedJobs));
 
-      // 汇总在"本次歌单"的副标题上：共 N 首 · 成功 X · 失败 Y
-      expect(find.textContaining('共 3 首 · 成功 2 · 失败 1'), findsOneWidget);
+      expect(find.textContaining('共 3 项 · 成功 2 · 失败 1'), findsOneWidget);
     });
 
     testWidgets('★ 页面上不该有导出按钮（它在设置里）', (tester) async {
@@ -336,7 +355,7 @@ void main() {
 
     testWidgets('跑完了就不该有取消按钮', (tester) async {
       await pumpDownload(tester, fakeApi(jobs: finishedJobs));
-      expect(find.text('取消下载'), findsNothing);
+      expect(find.text('取消任务'), findsNothing);
     });
 
     testWidgets('★ 不显示作业队列，也不显示日志区', (tester) async {
@@ -383,7 +402,7 @@ void main() {
       expect(find.text('17%'), findsOneWidget);
       expect(find.textContaining('正在下载：清明上河图'), findsOneWidget);
       expect(find.textContaining('还需约'), findsOneWidget);
-      expect(find.text('取消下载'), findsOneWidget);
+      expect(find.text('取消任务'), findsOneWidget);
     });
 
     testWidgets('等待中的曲目标"等待"', (tester) async {
@@ -480,11 +499,7 @@ void main() {
       final bar = tester.widget<LinearProgressIndicator>(
         find.byType(LinearProgressIndicator),
       );
-      expect(
-        bar.value,
-        closeTo(0.408, 0.001),
-        reason: '有总数就该画确定进度条，并且值要跟着走',
-      );
+      expect(bar.value, closeTo(0.408, 0.001), reason: '有总数就该画确定进度条，并且值要跟着走');
     });
 
     testWidgets('★★ 切不出等份的阶段：画滚动的条，不画停着不动的空条', (tester) async {
@@ -515,7 +530,8 @@ void main() {
       expect(
         bar.value,
         isNull,
-        reason: 'value 为 null 才是"不确定进度条"（一直在滚）；'
+        reason:
+            'value 为 null 才是"不确定进度条"（一直在滚）；'
             '给个 0 就变成一根死条，用户看到的还是卡住',
       );
       expect(
@@ -595,7 +611,7 @@ void main() {
 
       expect(find.textContaining('这次同步没有下载任何歌'), findsOneWidget);
       expect(
-        find.textContaining('还没开始下歌'),
+        find.textContaining('还没开始处理文件'),
         findsNothing,
         reason: '已经跑完的作业不该被说成"还没开始"',
       );
@@ -606,11 +622,16 @@ void main() {
         tester,
         fakeApi(
           jobs: <Map<String, dynamic>>[
-            job(kind: 'sync', state: 'running', stateText: '进行中', stage: '读取歌单'),
+            job(
+              kind: 'sync',
+              state: 'running',
+              stateText: '进行中',
+              stage: '读取歌单',
+            ),
           ],
         ),
       );
-      expect(find.textContaining('还没开始下歌'), findsOneWidget);
+      expect(find.textContaining('还没开始处理文件'), findsOneWidget);
     });
   });
 }

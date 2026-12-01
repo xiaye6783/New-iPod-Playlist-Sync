@@ -167,7 +167,7 @@ cookie 存在 **`ncm.db`**，已 gitignore。**位置有两处，取决于怎么
 
 | 怎么跑 | 数据在哪 |
 | --- | --- |
-| **发行版 / 嵌入模式**（默认） | `%APPDATA%\com.example\ipod_manager\data\.ncm\ncm.db` |
+| **发行版 / 嵌入模式**（默认） | `%APPDATA%\com.xiaye.ipod-playlist-sync\data\.ncm\ncm.db` |
 | **命令行 / 外挂模式** | 你启动命令那个目录下的 `.ncm/ncm.db` |
 
 * **两处是独立的库。** 在一边下载的歌，另一边不会知道——排查"为什么它说没登录 /

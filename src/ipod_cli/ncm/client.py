@@ -142,6 +142,8 @@ class SongUrl:
     level: str = ""
     bitrate: int = 0
     size: int = 0
+    #: 平台拒绝提供完整歌曲时的具体原因；为空时由调用方使用通用提示。
+    unavailable_reason: str = ""
     #: 是不是**试听片段**（通常 30 秒）。
     #:
     #: 网易云在"没带 cookie"或"这首歌你只能试听"时会返回试听链接：

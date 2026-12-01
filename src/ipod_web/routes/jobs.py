@@ -16,8 +16,17 @@ from ipod_web.deps import get_ctx
 router = APIRouter(prefix="/api/jobs", tags=["作业"])
 
 
-#: 列表里带逐首歌明细的作业类型。下载页只用得上这两个。
-_DOWNLOAD_KINDS = ("download", "sync")
+#: “进度”页会展示并需要逐项明细的用户任务。
+_PROGRESS_KINDS = {
+    "download",
+    "sync",
+    "import",
+    "convert_media",
+    "sync_conversions",
+    "photo_import",
+    "video_import",
+    "import_device_content",
+}
 
 
 def _brief(job, *, with_items: bool = False) -> dict[str, Any]:
@@ -41,14 +50,13 @@ def list_jobs(ctx: WebContext = Depends(get_ctx)) -> dict[str, Any]:
     jobs = ctx.jobs.list_jobs()
     running = ctx.jobs.running_job
 
-    # 只给"最该看的那个"下载作业带明细：最新的一个，
-    # 外加正在跑的那个（如果它是下载类）。最多两个，体积可控。
+    # 只给“进度”页最该看的任务带明细：最新一个和正在运行的一个。
     keep: set[str] = set()
     for job in jobs:
-        if job.kind in _DOWNLOAD_KINDS:
+        if job.kind in _PROGRESS_KINDS:
             keep.add(job.id)
             break
-    if running is not None and running.kind in _DOWNLOAD_KINDS:
+    if running is not None and running.kind in _PROGRESS_KINDS:
         keep.add(running.id)
 
     return {
@@ -80,11 +88,22 @@ def job_detail(
     }
 
 
+@router.post("/cancel-queued")
+def cancel_queued_jobs(ctx: WebContext = Depends(get_ctx)) -> dict[str, Any]:
+    """取消全部尚未开始的排队任务。正在执行的任务不受影响。"""
+    count = ctx.jobs.cancel_queued()
+    return {
+        "ok": True,
+        "count": count,
+        "message": "已取消所有排队任务" if count else "当前没有可取消的排队任务",
+    }
+
+
 @router.post("/{job_id}/cancel")
 def cancel_job(job_id: str, ctx: WebContext = Depends(get_ctx)) -> dict[str, Any]:
     """取消作业。
 
-    取消是**协程式**的：作业体在每条之间检查取消标志，所以能干净地停在
+    取消是**协作式**的：作业体在每条之间检查取消标志，所以能干净地停在
     两首歌中间，不会留下半截文件。
     """
     job = ctx.jobs.get(job_id)

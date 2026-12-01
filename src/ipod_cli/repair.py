@@ -39,6 +39,7 @@ from pathlib import Path
 from .discovery import IpodDevice, human_size
 from .library import LibraryData, Track, read_library
 from .mediafile import SUPPORTED_AUDIO_EXTENSIONS
+from .platform_guidance import restore_guidance
 from .remover import prune_empty_music_dirs
 
 ProgressCallback = Callable[[str], None]
@@ -398,7 +399,7 @@ def clean_broken_records(
             f"在电脑上打开这个 iPod，看 iPod_Control/Music 下有没有文件，\n"
             f"确认无误后重跑一次扫描。\n"
             f"\n"
-            f"真要清空曲库，别用修复功能，走 Finder / iTunes 的「恢复 iPod」。"
+            f"真要清空曲库，别用修复功能，{restore_guidance()}。"
         ) from exc
 
     outcome = execute_remove(plan, progress=progress)

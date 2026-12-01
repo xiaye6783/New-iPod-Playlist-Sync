@@ -19,19 +19,33 @@ import '../theme.dart';
 import '../widgets/common.dart';
 
 /// 打开登录对话框。返回 true 表示登录成功。
-Future<bool> showLoginDialog(BuildContext context, ApiClient api) async {
+Future<bool> showLoginDialog(
+  BuildContext context,
+  ApiClient api, {
+  MusicPlatform platform = MusicPlatform.netease,
+}) async {
   final result = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => _LoginDialog(api: api),
+    builder: (_) => _LoginDialog(api: api, platform: platform),
   );
-  return result ?? false;
+  if (result == true) return true;
+
+  // 这里兜住所有关闭路径：取消按钮、Esc/导航返回、父页面销毁。
+  // 后端取消接口幂等，多发一次比留下三分钟的登录作业可靠。
+  try {
+    await api.cancelLogin(platform: platform);
+  } catch (_) {
+    // 弹窗已经关闭，后端不可达时由应用退出清理统一收尾。
+  }
+  return false;
 }
 
 class _LoginDialog extends StatefulWidget {
-  const _LoginDialog({required this.api});
+  const _LoginDialog({required this.api, required this.platform});
 
   final ApiClient api;
+  final MusicPlatform platform;
 
   @override
   State<_LoginDialog> createState() => _LoginDialogState();
@@ -42,6 +56,9 @@ class _LoginDialogState extends State<_LoginDialog> {
   Uint8List? _image;
   String? _error;
   bool _starting = true;
+  bool _closing = false;
+  bool _finished = false;
+  Future<void>? _cancelFuture;
   Timer? _timer;
 
   @override
@@ -52,8 +69,21 @@ class _LoginDialogState extends State<_LoginDialog> {
 
   @override
   void dispose() {
+    _closing = true;
     _timer?.cancel();
+    if (!_finished) unawaited(_cancelBackendOnce());
     super.dispose();
+  }
+
+  Future<void> _cancelBackendOnce() =>
+      _cancelFuture ??= _cancelBackend();
+
+  Future<void> _cancelBackend() async {
+    try {
+      await widget.api.cancelLogin(platform: widget.platform);
+    } catch (_) {
+      // 取消接口是收尾动作；失败时不能让弹窗卡住。
+    }
   }
 
   Future<void> _begin() async {
@@ -62,8 +92,11 @@ class _LoginDialogState extends State<_LoginDialog> {
       _error = null;
     });
     try {
-      final state = await widget.api.startLogin();
-      if (!mounted) return;
+      final state = await widget.api.startLogin(platform: widget.platform);
+      if (_closing || !mounted) {
+        await _cancelBackendOnce();
+        return;
+      }
       _apply(state);
       _timer = Timer.periodic(
         const Duration(milliseconds: 1200),
@@ -91,6 +124,7 @@ class _LoginDialogState extends State<_LoginDialog> {
       }
     });
     if (state.succeeded) {
+      _finished = true;
       _timer?.cancel();
       // 让用户看清"登录成功"再关，闪一下关掉会很突兀
       Future<void>.delayed(const Duration(milliseconds: 600), () {
@@ -98,6 +132,7 @@ class _LoginDialogState extends State<_LoginDialog> {
       });
     }
     if (state.finished && !state.succeeded) {
+      _finished = true;
       _timer?.cancel();
     }
   }
@@ -105,7 +140,7 @@ class _LoginDialogState extends State<_LoginDialog> {
   Future<void> _poll() async {
     if (!mounted) return;
     try {
-      final state = await widget.api.loginState();
+      final state = await widget.api.loginState(platform: widget.platform);
       if (!mounted) return;
       _apply(state);
     } catch (_) {
@@ -115,17 +150,23 @@ class _LoginDialogState extends State<_LoginDialog> {
 
   Future<void> _cancel() async {
     _timer?.cancel();
-    try {
-      await widget.api.cancelLogin();
-    } catch (_) {
-      // 取消失败也无所谓，关掉走人
-    }
+    _closing = true;
+    unawaited(_cancelBackendOnce());
     if (mounted) Navigator.of(context).pop(false);
   }
 
   Future<void> _retry() async {
     _timer?.cancel();
-    _image = null;
+    await _cancelBackendOnce();
+    if (!mounted) return;
+    _cancelFuture = null;
+    _finished = false;
+    _closing = false;
+    setState(() {
+      _state = LoginState.idle;
+      _image = null;
+      _error = null;
+    });
     await _begin();
   }
 
@@ -135,7 +176,7 @@ class _LoginDialogState extends State<_LoginDialog> {
     final state = _state;
 
     return AlertDialog(
-      title: const Text('扫码登录网易云'),
+      title: Text('扫码登录 ${widget.platform.label}'),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -193,7 +234,9 @@ class _LoginDialogState extends State<_LoginDialog> {
               ),
               const SizedBox(height: 10),
               Text(
-                '用网易云音乐 App 扫描上面的二维码，在手机上点确认。',
+                widget.platform == MusicPlatform.qqmusic
+                    ? '使用手机 QQ 扫描上面的二维码，并在手机上确认。'
+                    : '用网易云音乐 App 扫描上面的二维码，在手机上点确认。',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12,

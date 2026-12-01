@@ -17,6 +17,7 @@ class TopStatusBar extends StatelessWidget {
   const TopStatusBar({
     super.key,
     required this.status,
+    this.platformStatus,
     required this.error,
     this.jobs,
     this.onJobsTap,
@@ -24,6 +25,7 @@ class TopStatusBar extends StatelessWidget {
   });
 
   final AppStatus? status;
+  final PlatformLoginStatus? platformStatus;
   final String? error;
   final JobsSnapshot? jobs;
   final VoidCallback? onJobsTap;
@@ -41,76 +43,86 @@ class TopStatusBar extends StatelessWidget {
         border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      child: Row(
-        children: <Widget>[
-          _Chip(
-            color: data == null
-                ? StatusColors.idle
-                : (data.ipod.connected ? StatusColors.ok : StatusColors.error),
-            label: 'iPod',
-            value: data == null ? '读取中…' : data.ipod.summary,
-            tooltip: data?.ipod.hint,
-          ),
-          const SizedBox(width: 10),
-          _Chip(
-            color: data == null
-                ? StatusColors.idle
-                : (data.account.loggedIn ? StatusColors.ok : StatusColors.warn),
-            label: '网易云',
-            value: data == null ? '读取中…' : data.account.summary,
-          ),
-          const SizedBox(width: 10),
-          _Chip(
-            color: data == null
-                ? StatusColors.idle
-                : (data.service.reachable
-                      ? StatusColors.ok
-                      : StatusColors.error),
-            label: '服务',
-            value: data == null ? '读取中…' : data.service.summary,
-            tooltip: data?.service.detail,
-          ),
-          const Spacer(),
-          if (error != null) ...<Widget>[
-            Flexible(
-              child: Tooltip(
+      child: SingleChildScrollView(
+        key: const ValueKey<String>('top-status-scroll'),
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _Chip(
+              color: data == null
+                  ? StatusColors.idle
+                  : (data.ipod.detecting
+                        ? StatusColors.idle
+                        : (data.ipod.connected
+                              ? StatusColors.ok
+                              : StatusColors.error)),
+              label: 'iPod',
+              value: data == null ? '读取中…' : data.ipod.summary,
+              tooltip: data?.ipod.hint,
+            ),
+            ..._accountChips(context),
+            if (error != null) ...<Widget>[
+              const SizedBox(width: 16),
+              Tooltip(
                 message: error!,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const Icon(
-                      Icons.error_outline,
-                      size: 16,
-                      color: StatusColors.error,
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        error!,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: StatusColors.error,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 280),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(
+                        Icons.error_outline,
+                        size: 16,
+                        color: StatusColors.error,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          error!,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: StatusColors.error,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
+            ],
+            const SizedBox(width: 16),
+            _JobsChip(snapshot: queue, onTap: onJobsTap),
+            const SizedBox(width: 6),
+            IconButton(
+              icon: const Icon(Icons.refresh, size: 18),
+              tooltip: '立即刷新状态',
+              onPressed: onRefresh,
+              visualDensity: VisualDensity.compact,
             ),
-            const SizedBox(width: 10),
           ],
-          _JobsChip(snapshot: queue, onTap: onJobsTap),
-          const SizedBox(width: 6),
-          IconButton(
-            icon: const Icon(Icons.refresh, size: 18),
-            tooltip: '立即刷新状态',
-            onPressed: onRefresh,
-            visualDensity: VisualDensity.compact,
-          ),
-        ],
+        ),
       ),
     );
+  }
+
+  List<Widget> _accountChips(BuildContext context) {
+    final result = <Widget>[];
+    const labels = {'netease': '网易云音乐', 'qqmusic': 'QQ 音乐'};
+    for (final entry in labels.entries) {
+      final account = platformStatus?.accounts[entry.key];
+      if (account?.loggedIn != true) continue;
+      result.add(const SizedBox(width: 10));
+      result.add(
+        _Chip(
+          color: StatusColors.ok,
+          label: entry.value,
+          value: account!.label,
+        ),
+      );
+    }
+    return result;
   }
 }
 

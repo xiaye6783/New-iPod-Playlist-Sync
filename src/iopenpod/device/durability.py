@@ -9,10 +9,56 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import IO, Any
 
 logger = logging.getLogger(__name__)
+
+
+def copy_file_low_load(
+    source: str | Path,
+    target: str | Path,
+    *,
+    chunk_size: int = 256 * 1024,
+    cancel_check: callable | None = None,
+) -> int:
+    """Copy one file sequentially with a small buffer and file-local flush.
+
+    Classic iPods often use a slow disk behind USB.  A large buffered copy can
+    evict useful filesystem data and make the next database operation compete
+    with the media transfer.  Keeping the copy serial and flushing only the
+    destination gives the filesystem a clear phase boundary without calling a
+    machine-wide sync.
+    """
+    source_path = Path(source)
+    target_path = Path(target)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    with source_path.open("rb", buffering=chunk_size) as source_file, target_path.open(
+        "wb", buffering=chunk_size
+    ) as target_file:
+        advice = getattr(os, "POSIX_FADV_NOREUSE", None)
+        if advice is not None and hasattr(os, "posix_fadvise"):
+            try:
+                os.posix_fadvise(source_file.fileno(), 0, 0, advice)
+            except OSError:
+                pass
+        while True:
+            if cancel_check is not None:
+                cancel_check()
+            chunk = source_file.read(chunk_size)
+            if not chunk:
+                break
+            target_file.write(chunk)
+            copied += len(chunk)
+            if cancel_check is not None:
+                cancel_check()
+        flush_written_file(target_file)
+    # Give the device a small scheduling opportunity between files.  This is
+    # intentionally tiny; it prevents a long import from monopolising USB I/O.
+    time.sleep(0.005)
+    return copied
 
 
 def open_unique_sibling_temp(
@@ -195,12 +241,10 @@ def flush_filesystem(
             require_volume_barrier=require_volume_barrier,
         )
     if sys.platform == "darwin":
-        try:
-            os.sync()
-        except (AttributeError, OSError) as exc:
-            if allow_unavailable:
-                return True, f"macOS sync unavailable ({exc}); relying on the unmount flush"
-            return False, f"macOS sync failed: {exc}"
+        # Do not call os.sync() here: on macOS it flushes every mounted volume,
+        # which can create a noticeable whole-machine I/O spike.  Media files
+        # are fsync'ed as they are copied and the committed database is flushed
+        # below; diskutil unmount/eject remains the final volume barrier.
         return _flush_database_anchor(
             mount_path,
             full=True,

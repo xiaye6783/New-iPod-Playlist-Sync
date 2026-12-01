@@ -74,8 +74,10 @@ class _RepairDialogState extends State<_RepairDialog> {
 
   Timer? _ticker;
   String _jobId = '';
+
   /// 同一作业同时只允许一个状态请求在途（见 [_tick] 的守卫）。
   bool _ticking = false;
+
   /// 这次会话有没有**发起过清理**。
   bool _cleanAttempted = false;
 
@@ -110,7 +112,7 @@ class _RepairDialogState extends State<_RepairDialog> {
     _ticker = Timer.periodic(const Duration(milliseconds: 400), (_) {
       unawaited(_tick(jobId, onDone));
     });
-    unawaited(_tick(jobId, onDone));   // 先立刻探一次，短作业不用等 400ms
+    unawaited(_tick(jobId, onDone)); // 先立刻探一次，短作业不用等 400ms
   }
 
   /// 探一次作业状态。
@@ -375,10 +377,7 @@ class _RepairDialogState extends State<_RepairDialog> {
           const SizedBox(height: 6),
           Text(
             '共释放 ${result.freedText}',
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-            ),
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
           ),
         ],
       ],
@@ -393,7 +392,8 @@ class _RepairDialogState extends State<_RepairDialog> {
       return const Notice(
         icon: Icons.verified_outlined,
         title: '没有需要修复的地方',
-        text: '数据库和磁盘完全一致：每一首记录都有对应的文件，'
+        text:
+            '数据库和磁盘完全一致：每一首记录都有对应的文件，'
             '磁盘上也没有多余的、iPod 看不见的垃圾文件。',
         color: StatusColors.ok,
       );
@@ -417,7 +417,8 @@ class _RepairDialogState extends State<_RepairDialog> {
               : (v) => setState(() => _wantOrphans = v ?? false),
           title: '孤儿文件',
           badge: '${scan.orphans.count} 个 · ${scan.orphans.sizeText}',
-          why: '磁盘上有、数据库里没有记录。iPod 上**看不见**它们，'
+          why:
+              '磁盘上有、数据库里没有记录。iPod 上**看不见**它们，'
               '但它们占着空间。同步中途失败（写数据库那一步没成）就会留下这种文件。',
           samples: scan.orphans.orphans
               .map((o) => '${o.name}  (${o.sizeText})')
@@ -444,7 +445,8 @@ class _RepairDialogState extends State<_RepairDialog> {
               : (v) => setState(() => _wantBroken = v ?? false),
           title: '断链记录（要重写数据库）',
           badge: '${scan.broken.count} 首 · ${scan.broken.sizeText}',
-          why: '数据库里有记录、磁盘上文件却没了。iPod 上**显示得出来但播不了**，'
+          why:
+              '数据库里有记录、磁盘上文件却没了。iPod 上**显示得出来但播不了**，'
               '点进去会卡住或跳过。清掉它需要重写整个数据库 —— '
               '**其他歌不会丢**，只是这一步耗时略长。',
           samples: scan.broken.broken
@@ -537,7 +539,9 @@ class _RepairDialogState extends State<_RepairDialog> {
               padding: const EdgeInsets.only(left: 28, top: 6),
               child: Text(
                 samples.take(previewCount).join('\n') +
-                    (more > previewCount ? '\n…… 还有 ${more - previewCount} 个' : ''),
+                    (more > previewCount
+                        ? '\n…… 还有 ${more - previewCount} 个'
+                        : ''),
                 style: TextStyle(
                   fontSize: 11.5,
                   height: 1.6,

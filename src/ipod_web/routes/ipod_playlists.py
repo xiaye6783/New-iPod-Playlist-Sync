@@ -39,6 +39,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -286,7 +287,7 @@ def list_ipod_playlists(ctx: WebContext = Depends(get_ctx)) -> dict[str, Any]:
     "设备上确实有这些"，同时每项带 `editable` 和不能编辑的**中文原因**，
     这样界面能解释清楚，而不是"列表里莫名少几个"。
     """
-    _device, library = _require_device(ctx)
+    device, library = _require_device(ctx)
     master_id = _master_playlist_id(library)
     master_ids = _dataset_master_ids(library)
     tid_to_db = _tid_to_db_id(library)
@@ -329,7 +330,7 @@ def ipod_playlist_tracks(
     playlist_id: str, ctx: WebContext = Depends(get_ctx)
 ) -> dict[str, Any]:
     """某个歌单里的曲目（按歌单里的顺序）。"""
-    _device, library = _require_device(ctx)
+    device, library = _require_device(ctx)
     key, row = _find_row(library, playlist_id)
     by_db_id = _db_id_to_track(library)
     tid_to_db = _tid_to_db_id(library)
@@ -341,7 +342,7 @@ def ipod_playlist_tracks(
         track = by_db_id.get(db_id)
         if track is None:
             continue
-        tracks.append(track_row(track, len(tracks)))
+        tracks.append(track_row(track, len(tracks), Path(device.root)))
 
     return {
         "ok": True,

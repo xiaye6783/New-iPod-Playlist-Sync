@@ -55,11 +55,15 @@ LAUNCHER = APP / "node" / "launcher.js"
 NODE_VERSION = "22.11.0"
 
 #: 镜像优先（国内直连 nodejs.org 很慢）
-NODE_URLS = (
-    f"https://registry.npmmirror.com/-/binary/node/v{NODE_VERSION}/node-v{NODE_VERSION}-win-x64.zip",
-    f"https://npmmirror.com/mirrors/node/v{NODE_VERSION}/node-v{NODE_VERSION}-win-x64.zip",
-    f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-win-x64.zip",
-)
+def node_urls(arch: str) -> tuple[str, ...]:
+    return tuple(
+        f"https://{host}/node-v{NODE_VERSION}-win-{arch}.zip"
+        for host in (
+            f"registry.npmmirror.com/-/binary/node/v{NODE_VERSION}",
+            f"npmmirror.com/mirrors/node/v{NODE_VERSION}",
+            f"nodejs.org/dist/v{NODE_VERSION}",
+        )
+    )
 
 #: api-enhanced 里运行时真正要用的东西。多带的东西（测试、docs、examples）白占体积
 API_KEEP = ("app.js", "main.js", "index.js", "index.mjs", "server.js",
@@ -123,9 +127,9 @@ def _extract_node(zip_path: Path, cached_dir: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def fetch_node_exe(dest: Path) -> str:
+def fetch_node_exe(dest: Path, arch: str = "x64") -> str:
     """拿到 node.exe，返回它是哪来的（写进清单，便于排查）。"""
-    cached_dir = CACHE / f"node-v{NODE_VERSION}-win-x64"
+    cached_dir = CACHE / f"node-v{NODE_VERSION}-win-{arch}"
     cached = cached_dir / "node.exe"
 
     # 缓存要**完整**才算命中：旧版本的本脚本只存了 node.exe，没有 LICENSE，
@@ -139,11 +143,11 @@ def fetch_node_exe(dest: Path) -> str:
         shutil.rmtree(cached_dir, ignore_errors=True)
 
     CACHE.mkdir(parents=True, exist_ok=True)
-    zip_path = CACHE / f"node-v{NODE_VERSION}-win-x64.zip"
+    zip_path = CACHE / f"node-v{NODE_VERSION}-win-{arch}.zip"
 
     # zip 已经下过就直接解压，别重复下载 34 MB
     if not zip_path.is_file():
-        for url in NODE_URLS:
+        for url in node_urls(arch):
             if _download(url, zip_path):
                 break
         else:
@@ -174,8 +178,8 @@ def _fallback_local_node(dest: Path) -> str:
         shutil.copy2(local, dest)
         ver = subprocess.run([str(local), "--version"], capture_output=True,
                              text=True).stdout.strip()
-        print(f"  ⚠ 下载失败，回退到本机的 node {ver}（{local}）")
-        print("    ⚠ 这样打出来的包**不可复现**：别人重建会得到不同版本")
+        print(f"  [警告] 下载失败，回退到本机的 node {ver}（{local}）")
+        print("    [警告] 这样打出来的包**不可复现**：别人重建会得到不同版本")
         return f"local:{ver}"
     raise SystemExit("拿不到 node.exe：下载失败，本机也没有 node")
 
@@ -221,6 +225,7 @@ def copy_api(src: Path, dest: Path) -> tuple[int, int]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="打包 node + 网易云 API 进构建产物")
+    ap.add_argument("--arch", choices=("x64", "arm64"), default="x64")
     ap.add_argument("--keep", action="store_true", help="保留已有的 node_api/（增量）")
     args = ap.parse_args()
 
@@ -232,10 +237,10 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
 
     print("══ node 运行时 ══")
-    source = fetch_node_exe(OUT / "node.exe")
+    source = fetch_node_exe(OUT / "node.exe", args.arch)
     # 许可合规：node 是 MIT，随二进制分发要带上它的 LICENSE（见 fetch_node_exe）
     for name in ("LICENSE", "README.md"):
-        src_lic = CACHE / f"node-v{NODE_VERSION}-win-x64" / name
+        src_lic = CACHE / f"node-v{NODE_VERSION}-win-{args.arch}" / name
         if src_lic.is_file():
             dst_lic = OUT / (f"NODE-{name}" if name == "LICENSE" else f"NODE-{name}")
             shutil.copy2(src_lic, dst_lic)
@@ -265,7 +270,7 @@ def main() -> int:
 
     total = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())
     print()
-    print(f"✅ node_api/ 共 {total / 1024 / 1024:.1f} MB（node {version}）")
+    print(f"[完成] node_api/ 共 {total / 1024 / 1024:.1f} MB（node {version}）")
     print("   下一步：tools/build_windows_release.py 会把它拷到 exe 同级")
     return 0
 

@@ -5,7 +5,7 @@
 嵌入之后**不需要**再随包分发后端源码、`pyproject.toml`、`uv.lock` 了——
 Python 运行时 + 依赖 + 源码全都进了 `ipod_manager.exe` 那个目录：
 
-    iPod-Playlist-Sync-v0.2.0-windows-x64/
+    iPod-Playlist-Sync-v0.4.0-windows-x64/
     └── 使用说明.txt           ← 给用户看的说明
     ├── 使用说明.txt
     ├── ipod_manager.exe
@@ -27,7 +27,7 @@ Python 运行时 + 依赖 + 源码全都进了 `ipod_manager.exe` 那个目录�
 ## 用法
 
     uv run python tools/package_release.py
-    uv run python tools/package_release.py --version 0.2.0 --skip-build
+    uv run python tools/package_release.py --version 0.4.0 --arch x64
 """
 
 from __future__ import annotations
@@ -41,7 +41,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
-RELEASE_BUILD = APP / "build" / "windows" / "x64" / "runner" / "Release"
 OUT_ROOT = ROOT / "release"
 NAME = "iPod-Playlist-Sync"
 
@@ -64,8 +63,8 @@ def readme_txt(version: str) -> str:
 怎么用
 ============================================================
 1. 双击 ipod_manager.exe
-2. 第一次打开请到「设置」页登录网易云账号（扫码登录）
-3. 插上 iPod，等它出现在「此电脑」里
+2. 第一次打开请到「账号」页登录网易云账号（扫码登录）
+3. 插上 iPod，等它出现在 Windows 文件资源管理器中
 4. 到「歌单」页挑歌 → 下载 → 同步到 iPod
 
 程序自带运行环境，**不需要**你再装 Python、node 或 uv，
@@ -76,7 +75,7 @@ def readme_txt(version: str) -> str:
 ============================================================
 登录状态、下载记录、作业日程、歌曲缓存都在：
 
-    %APPDATA%\\com.example\\ipod_manager\\data\\.ncm\\
+    %APPDATA%\\com.xiaye.ipod-playlist-sync\\data\\.ncm\\
 
 备份这个 data 目录就等于备份全部状态。
 （iPod 上的歌和这个无关，那是直接写进 iPod 的。）
@@ -100,17 +99,21 @@ def readme_txt(version: str) -> str:
 
 出问题时的日志也在这里：
 
-    %APPDATA%\\com.example\\ipod_manager\\data\\.ncm\\logs\\backend-<日期>.log
+    %APPDATA%\\com.xiaye.ipod-playlist-sync\\data\\.ncm\\logs\\backend-<日期>.log
 
 程序内置的网易云服务（藏在 node_api\\ 目录里）会在启动后自动跑起来，
 你不需要管它；程序退出时它会跟着退出。
 
 从旧版本升级
 ------------------------------------------------------------
-旧版本（v0.1.0）把数据放在你运行命令的目录下的 .ncm\\ 里。
-新版不会自动去找那个位置——如果登录状态没了，把这个目录拷到：
+程序会在首次启动时检测旧版 Windows 和 macOS 包名的数据目录，也可以在
+「设置 → 数据转移」里手动转移或删除旧数据。转移只复制当前目录中缺少的文件，
+不会覆盖新数据，也不会自动删除旧数据。
 
-    %APPDATA%\\com.example\\ipod_manager\\data\\.ncm\\
+更早的命令行版本把数据放在启动目录下的 .ncm\\ 里；这个位置无法可靠自动判断。
+如果登录状态没了，可以手动把该目录拷到：
+
+    %APPDATA%\\com.xiaye.ipod-playlist-sync\\data\\.ncm\\
 
 再重新打开程序即可。
 
@@ -139,10 +142,15 @@ def _write(path: Path, text: str, encoding: str) -> None:
     path.write_bytes(data.encode(encoding))
 
 
-def build(env: dict[str, str]) -> None:
+def build(env: dict[str, str], arch: str) -> None:
     print("══ 先跑一次完整构建 ══")
     result = subprocess.run(
-        [sys.executable, str(ROOT / "tools" / "build_windows_release.py")],
+        [
+            sys.executable,
+            str(ROOT / "tools" / "build_windows_release.py"),
+            "--arch",
+            arch,
+        ],
         cwd=str(ROOT),
     )
     if result.returncode != 0:
@@ -151,28 +159,30 @@ def build(env: dict[str, str]) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="打 Windows 发行包")
-    ap.add_argument("--version", default="0.2.0", help="版本号（进文件名和说明）")
+    ap.add_argument("--version", default="0.4.0", help="版本号（进文件名和说明）")
+    ap.add_argument("--arch", choices=("x64", "arm64"), default="x64")
     ap.add_argument("--skip-build", action="store_true", help="用现成的构建产物")
     args = ap.parse_args()
 
     if not args.skip_build:
-        build(dict())
+        build(dict(), args.arch)
 
-    if not RELEASE_BUILD.is_dir():
-        raise SystemExit(f"找不到构建产物：{RELEASE_BUILD}\n先跑 tools/build_windows_release.py")
+    release_build = APP / "build" / "windows" / args.arch / "runner" / "Release"
+    if not release_build.is_dir():
+        raise SystemExit(f"找不到构建产物：{release_build}\n先跑 tools/build_windows_release.py --arch {args.arch}")
 
-    missing = [n for n in REQUIRED if not (RELEASE_BUILD / n).exists()]
+    missing = [n for n in REQUIRED if not (release_build / n).exists()]
     if missing:
         raise SystemExit(f"构建产物缺东西：{missing}——包一定是坏的，先修构建")
 
-    folder = f"{NAME}-v{args.version}-windows-x64"
+    folder = f"{NAME}-v{args.version}-windows-{args.arch}"
     dest = OUT_ROOT / folder
     print(f"══ 组装 {dest} ══")
     if dest.exists():
         shutil.rmtree(dest)
 
     # 构建产物整体带过去（它**就是**应用，不再有"挑文件"这一步）
-    shutil.copytree(RELEASE_BUILD, dest)
+    shutil.copytree(release_build, dest)
 
     for src, name in (
         (ROOT / "LICENSE", "LICENSE"),

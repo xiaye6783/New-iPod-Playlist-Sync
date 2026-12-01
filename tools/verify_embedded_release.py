@@ -59,12 +59,12 @@ def get(url: str, timeout: float = 5.0):
 def app_support_data_dir() -> Path:
     """跟 Flutter 侧 `getApplicationSupportDirectory()/data` 对齐。
 
-    Windows 上它是 `%APPDATA%\\<org>\\<app>\\data`。这里按 `com.example`
-    推——跟 `app/windows/runner/main.cpp` 里的组织名走。故意不写死绝对路径，
-    换机器也能跑。
+    Windows 上它由 Runner 的 VERSIONINFO 推导。当前 ProductName 是
+    `com.xiaye.ipod-playlist-sync`，CompanyName 为空，因此是单层目录。
+    故意不写死绝对路径，换机器也能跑。
     """
     roaming = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    return Path(roaming) / "com.example" / "ipod_manager" / "data"
+    return Path(roaming) / "com.xiaye.ipod-playlist-sync" / "data"
 
 
 def main() -> int:
@@ -144,8 +144,22 @@ def main() -> int:
         return 1
 
     print("══ 3. 数据目录（数据不丢的判据）══")
+    # path_provider_windows 通过 Windows Known Folder API 读取 Roaming
+    # AppData；测试脚手架临时覆盖 APPDATA 时，它仍会返回系统真实目录。
+    # 因此以运行中后端报告的数据库路径为准，避免把正确产物误报为失败。
+    try:
+        _, env_info = get(f"{base}/api/debug/env")
+        db = Path(env_info["db_path"])
+        data_dir = db.parent.parent
+    except Exception as exc:
+        check("能读取后端数据目录", False, str(exc))
+        db = data_dir / ".ncm" / "ncm.db"
     check("应用支持目录已创建", data_dir.is_dir(), str(data_dir))
-    db = data_dir / ".ncm" / "ncm.db"
+    check(
+        "使用当前 Windows 应用目录",
+        data_dir.parent.name == "com.xiaye.ipod-playlist-sync",
+        str(data_dir),
+    )
     check("状态库在应用支持目录下", db.is_file(), str(db))
     check("没有把库建到 cwd", not (out_dir / "ncm.db").is_file()
           and not (out_dir / ".ncm" / "ncm.db").is_file())

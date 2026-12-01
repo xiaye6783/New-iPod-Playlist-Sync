@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import csv
 import json
-import shutil
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from iopenpod.device import copy_file_low_load
 
 from .discovery import IpodDevice, human_size
 from .library import LibraryData, Track
@@ -155,7 +156,7 @@ def execute_export(
                 item.error = "目标文件已存在（用 --overwrite 覆盖）"
                 continue
             item.dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item.source, item.dest)
+            copy_file_low_load(item.source, item.dest)
             item.copied = True
             result.bytes_copied += item.dest.stat().st_size
         except OSError as exc:

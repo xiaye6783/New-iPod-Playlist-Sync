@@ -108,7 +108,7 @@ def locate(bundle_dir: Path | None) -> tuple[Path, Path] | None:
         return None
 
     root = Path(bundle_dir) / "node_api"
-    node = root / "node.exe"
+    node = root / ("node.exe" if sys.platform == "win32" else "node")
     api = root / "api"
     if node.is_file() and (api / "app.js").is_file():
         return node, api

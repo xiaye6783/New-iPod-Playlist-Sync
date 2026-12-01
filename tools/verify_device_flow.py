@@ -97,7 +97,7 @@ def pick_audio(explicit: str | None) -> Path:
         return p
     # 退而求其次：用下载缓存里的（真 MP3、带标签和封面，正好压到导入路径的所有分支）
     roaming = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    cache = Path(roaming) / "com.example" / "ipod_manager" / "data" / ".ncm" / "cache"
+    cache = Path(roaming) / "com.xiaye.ipod-playlist-sync" / "data" / ".ncm" / "cache"
     if cache.is_dir():
         for f in sorted(cache.rglob("*.mp3")):
             return f

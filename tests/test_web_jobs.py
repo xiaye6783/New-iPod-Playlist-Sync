@@ -153,6 +153,51 @@ class TestLifecycle:
         assert elapsed < 0.2, f"submit 阻塞了 {elapsed:.2f}s"
         assert job.state in ("queued", "running")
 
+    def test_shutdown_cancels_a_running_job(self) -> None:
+        """关闭应用时，正在等扫码的作业也必须收到取消信号。"""
+        manager = JobManager()
+        started = threading.Event()
+
+        def body(handle):
+            started.set()
+            while True:
+                handle.check_cancelled()
+                time.sleep(0.01)
+
+        job = manager.submit("login", "等待扫码", body)
+        assert started.wait(2)
+
+        manager.shutdown(wait=True)
+
+        assert job.state == "cancelled"
+        assert manager.wait_idle(1)
+
+    def test_shutdown_runs_immediate_cancel_callback(self) -> None:
+        """关闭应用必须打断登录 SDK 的阻塞等待，不能只设置取消标志。"""
+        manager = JobManager()
+        started = threading.Event()
+        released = threading.Event()
+        callback_called = threading.Event()
+
+        def body(handle):
+            def cancel_wait() -> None:
+                callback_called.set()
+                released.set()
+
+            handle.register_cancel_callback(cancel_wait)
+            started.set()
+            released.wait(5)
+            handle.check_cancelled()
+
+        job = manager.submit("login", "等待扫码", body)
+        assert started.wait(2)
+
+        manager.shutdown(wait=True)
+
+        assert callback_called.is_set()
+        assert job.state == "cancelled"
+        assert manager.wait_idle(1)
+
     def test_failure_is_recorded(self, manager: JobManager) -> None:
         def body(handle):
             handle.log("要炸了", "warn")

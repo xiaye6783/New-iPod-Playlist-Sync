@@ -32,6 +32,7 @@ class AppStatus {
 class IpodStatus {
   const IpodStatus({
     required this.connected,
+    required this.detecting,
     required this.name,
     required this.tracks,
     required this.freeText,
@@ -39,6 +40,7 @@ class IpodStatus {
   });
 
   final bool connected;
+  final bool detecting;
   final String name;
   final int tracks;
   final String freeText;
@@ -46,6 +48,7 @@ class IpodStatus {
 
   factory IpodStatus.fromJson(Map<String, dynamic> json) => IpodStatus(
     connected: json['connected'] == true,
+    detecting: json['detecting'] == true,
     name: _str(json['name']),
     tracks: _int(json['tracks']),
     freeText: _str(json['free_text']),
@@ -54,6 +57,7 @@ class IpodStatus {
 
   /// 状态条上显示的一行字。
   String get summary {
+    if (detecting) return '正在检测…';
     if (!connected) return '未连接';
     final parts = <String>[
       if (name.isNotEmpty) name,
@@ -110,7 +114,7 @@ class ServiceStatus {
     detail: _str(json['detail']),
   );
 
-  String get summary => reachable ? '服务正常' : '服务未启动';
+  String get summary => reachable ? '接口正常' : '接口未就绪';
 }
 
 class JobBrief {
@@ -219,8 +223,13 @@ class DeviceIdentity {
     required this.serial,
     required this.firewireGuid,
     required this.checksum,
+    required this.firmware,
+    required this.filesystem,
+    required this.diskFormat,
     required this.mountPoint,
     required this.isSupported,
+    required this.batteryPercent,
+    required this.batteryStatus,
   });
 
   final String name;
@@ -233,8 +242,13 @@ class DeviceIdentity {
   final String serial;
   final String firewireGuid;
   final String checksum;
+  final String firmware;
+  final String filesystem;
+  final String diskFormat;
   final String mountPoint;
   final bool isSupported;
+  final int? batteryPercent;
+  final String batteryStatus;
 
   factory DeviceIdentity.fromJson(Map<String, dynamic> json) => DeviceIdentity(
     name: _str(json['name']),
@@ -247,8 +261,15 @@ class DeviceIdentity {
     serial: _str(json['serial']),
     firewireGuid: _str(json['firewire_guid']),
     checksum: _str(json['checksum']),
+    firmware: _str(json['firmware']),
+    filesystem: _str(json['filesystem']),
+    diskFormat: _str(json['disk_format']),
     mountPoint: _str(json['mount_point']),
     isSupported: json['is_supported'] == true,
+    batteryPercent: json['battery_percent'] is num
+        ? (json['battery_percent'] as num).toInt()
+        : null,
+    batteryStatus: _str(json['battery_status']),
   );
 }
 
@@ -371,6 +392,65 @@ class AccountItem {
     vip: _bool(json['vip']),
     active: _bool(json['active']),
   );
+}
+
+/// 歌单页用于决定显示哪些平台入口的登录摘要。
+class PlatformLoginStatus {
+  const PlatformLoginStatus({required this.loggedIn, this.accounts = const {}});
+
+  final Map<String, bool> loggedIn;
+  final Map<String, PlatformAccountSummary> accounts;
+
+  factory PlatformLoginStatus.fromJson(Map<String, dynamic> json) {
+    final raw = json['platforms'];
+    final values = <String, bool>{};
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        final value = entry.value;
+        values[entry.key.toString()] = value is Map
+            ? _bool(value['logged_in'])
+            : _bool(value);
+      }
+    }
+    final accounts = <String, PlatformAccountSummary>{};
+    if (raw is Map) {
+      for (final entry in raw.entries) {
+        if (entry.value is Map) {
+          accounts[entry.key.toString()] = PlatformAccountSummary.fromJson(
+            _map(entry.value),
+          );
+        }
+      }
+    }
+    return PlatformLoginStatus(loggedIn: values, accounts: accounts);
+  }
+
+  bool isLoggedIn(String platformName) => loggedIn[platformName] == true;
+}
+
+class PlatformAccountSummary {
+  const PlatformAccountSummary({
+    required this.loggedIn,
+    required this.nickname,
+    required this.vip,
+  });
+
+  final bool loggedIn;
+  final String nickname;
+  final bool vip;
+
+  factory PlatformAccountSummary.fromJson(Map<String, dynamic> json) =>
+      PlatformAccountSummary(
+        loggedIn: _bool(json['logged_in']),
+        nickname: _str(json['nickname']),
+        vip: _bool(json['vip']),
+      );
+
+  String get label {
+    if (!loggedIn) return '';
+    if (nickname.isEmpty) return vip ? '已登录（VIP）' : '已登录';
+    return vip ? '$nickname（VIP）' : nickname;
+  }
 }
 
 /// 扫码登录会话。
@@ -653,8 +733,25 @@ class JobInfo {
   bool get finished =>
       state == 'done' || state == 'failed' || state == 'cancelled';
 
-  /// 是不是"下载歌"那一类作业。下载页只关心这类。
-  bool get isDownload => kind == 'download' || kind == 'sync';
+  /// 是否属于用户需要持续查看进度的长任务。
+  bool get showsInProgress => const <String>{
+    'download',
+    'sync',
+    'import',
+    'convert_media',
+    'sync_conversions',
+    'photo_import',
+    'video_import',
+    'import_device_content',
+  }.contains(kind);
+
+  bool get isSongTask => kind == 'download' || kind == 'sync';
+
+  String get runningVerb {
+    if (kind == 'download') return '正在下载';
+    if (kind == 'convert_media') return '正在转换';
+    return '正在处理';
+  }
 
   /// 有逐首歌的记录可看。
   bool get hasItems => items.isNotEmpty;
@@ -883,23 +980,28 @@ class JobsSnapshot {
 
   bool get hasWork => running != null || queued > 0;
 
-  /// 该在下载页显示的那个作业。
+  List<JobInfo> get queuedJobs =>
+      jobs.where((job) => job.state == 'queued').toList(growable: false);
+
+  /// 该在进度页显示的那个作业。
   ///
-  /// 下载页只关心"下载歌"这一件事，别的（备份、设备修复、导入）归别处。
+  /// 只显示用户主动发起的下载、同步、导入和转换任务。
   /// 挑选顺序：正在跑的 > 最近一个**有逐首歌记录**的。
   /// 后者是刻意的——一个刚提交还没开跑的作业 items 是空的，
   /// 显示它的话页面会突然从"上次的 246 首"变成一片空白。
   JobInfo? get showcase {
-    final downloads = jobs.where((j) => j.isDownload).toList(growable: false);
-    if (downloads.isEmpty) return null;
+    final progressJobs = jobs
+        .where((j) => j.showsInProgress)
+        .toList(growable: false);
+    if (progressJobs.isEmpty) return null;
 
-    for (final job in downloads) {
+    for (final job in progressJobs) {
       if (!job.finished) return job;
     }
-    for (final job in downloads) {
+    for (final job in progressJobs) {
       if (job.hasItems) return job;
     }
-    return downloads.first;
+    return progressJobs.first;
   }
 
   factory JobsSnapshot.fromJson(Map<String, dynamic> json) {
@@ -1005,6 +1107,8 @@ class SongRow {
     required this.name,
     required this.artist,
     required this.album,
+    required this.year,
+    required this.lyrics,
     required this.durationText,
     required this.status,
     required this.onIpod,
@@ -1016,6 +1120,8 @@ class SongRow {
   final String name;
   final String artist;
   final String album;
+  final int year;
+  final String lyrics;
   final String durationText;
   final String status;
 
@@ -1051,10 +1157,10 @@ class SongRow {
   /// 以前没插设备时后端返回空集，界面把同步过的歌全标成未同步，
   /// 用户以为白同步了。
   String get deviceText => switch (device) {
-        'on_ipod' => 'iPod 上已有',
-        'off_ipod' => 'iPod 上没有',
-        _ => '未插 iPod', // unknown：不知道
-      };
+    'on_ipod' => 'iPod 上已有',
+    'off_ipod' => 'iPod 上没有',
+    _ => '未插 iPod', // unknown：不知道
+  };
 
   /// 合并成一行的说法（给不区分维度的老地方用）。
   String get statusText {
@@ -1088,6 +1194,8 @@ class SongRow {
       name: _str(json['name']),
       artist: _str(json['artist']),
       album: _str(json['album']),
+      year: _int(json['year']),
+      lyrics: _str(json['lyrics']),
       durationText: ms <= 0
           ? '--:--'
           : '${total ~/ 60}:${(total % 60).toString().padLeft(2, '0')}',
@@ -1299,10 +1407,14 @@ class TrackRow {
     required this.title,
     required this.artist,
     required this.album,
+    this.year = 0,
+    this.releaseDate = '',
+    this.lyrics = '',
     required this.size,
     required this.sizeText,
     required this.lengthText,
     required this.bitrate,
+    this.path = '',
   });
 
   final int index;
@@ -1313,10 +1425,14 @@ class TrackRow {
   final String title;
   final String artist;
   final String album;
+  final int year;
+  final String releaseDate;
+  final String lyrics;
   final int size;
   final String sizeText;
   final String lengthText;
   final int bitrate;
+  final String path;
 
   factory TrackRow.fromJson(Map<String, dynamic> json) => TrackRow(
     index: _int(json['index']),
@@ -1324,10 +1440,14 @@ class TrackRow {
     title: _str(json['title']),
     artist: _str(json['artist']),
     album: _str(json['album']),
+    year: _int(json['year']),
+    releaseDate: _str(json['release_date']),
+    lyrics: _str(json['lyrics']),
     size: _int(json['size']),
     sizeText: _str(json['size_text']),
     lengthText: _str(json['length_text']),
     bitrate: _int(json['bitrate']),
+    path: _str(json['path']),
   );
 }
 
@@ -1390,6 +1510,7 @@ class ImportPreview {
     required this.sizeText,
     required this.freeText,
     required this.items,
+    this.conflicts = const [],
   });
 
   final int files;
@@ -1401,6 +1522,7 @@ class ImportPreview {
   final String sizeText;
   final String freeText;
   final List<PreviewItem> items;
+  final List<Map<String, dynamic>> conflicts;
 
   /// 一句话摘要，直接显示给用户看。
   String get summary {
@@ -1422,6 +1544,9 @@ class ImportPreview {
     freeText: _str(json['free_text']),
     items: _list(json['items'])
         .map((e) => PreviewItem.fromJson(_map(e)))
+        .toList(),
+    conflicts: (json['conflicts'] as List<dynamic>? ?? const [])
+        .map((e) => _map(e))
         .toList(),
   );
 }
@@ -1515,7 +1640,6 @@ class VerifyCheck {
   );
 }
 
-
 // ──────────────────────────────────────────────────────────────────────
 // iPod 上的播放列表（跟「歌单」页那些**网易云在线歌单**不是一回事）
 // ──────────────────────────────────────────────────────────────────────
@@ -1585,13 +1709,14 @@ class IpodPlaylistList {
   final String masterId;
   final int trackCount;
 
-  factory IpodPlaylistList.fromJson(Map<String, dynamic> json) => IpodPlaylistList(
-    playlists: _list(json['playlists'])
-        .map((e) => IpodPlaylist.fromJson(e as Map<String, dynamic>))
-        .toList(),
-    masterId: _str(json['master_id']),
-    trackCount: _int(json['track_count']),
-  );
+  factory IpodPlaylistList.fromJson(Map<String, dynamic> json) =>
+      IpodPlaylistList(
+        playlists: _list(json['playlists'])
+            .map((e) => IpodPlaylist.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        masterId: _str(json['master_id']),
+        trackCount: _int(json['track_count']),
+      );
 }
 
 class IpodPlaylistTracks {

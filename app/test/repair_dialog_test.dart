@@ -79,10 +79,7 @@ Map<String, dynamic> damagedScan({int orphanCount = 2}) => <String, dynamic>{
   'stray_temp': bucket(
     count: 1,
     items: <Map<String, dynamic>>[
-      <String, dynamic>{
-        'rel': 'iPod_Control/iTunes/iT.tmp',
-        'name': 'iT.tmp',
-      },
+      <String, dynamic>{'rel': 'iPod_Control/iTunes/iT.tmp', 'name': 'iT.tmp'},
     ],
   ),
 };
@@ -101,30 +98,32 @@ Map<String, dynamic> cleanScan() => <String, dynamic>{
 Map<String, dynamic> cleanResult({
   int cleaned = 3,
   int freed = 162900000,
+
   /// 放进第一类（孤儿）的报错条数。> 0 = 部分失败，完成页必须换警示色。
   int errors = 0,
-}) =>
+}) => <String, dynamic>{
+  'cleaned': cleaned,
+  'freed_bytes': freed,
+  'freed_text': '155.4 MB',
+  'kinds': <Map<String, dynamic>>[
     <String, dynamic>{
-      'cleaned': cleaned,
-      'freed_bytes': freed,
-      'freed_text': '155.4 MB',
-      'kinds': <Map<String, dynamic>>[
-        <String, dynamic>{
-          'kind': 'orphans',
-          'removed': 2,
-          'bytes': 162000000,
-          'note': errors > 0 ? '已删除 2 个孤儿文件（$errors 个删不掉）' : '已删除 2 个孤儿文件，释放 154.5 MB',
-          'errors': errors,
-        },
-        <String, dynamic>{
-          'kind': 'stray_temp',
-          'removed': 1,
-          'bytes': 900000,
-          'note': '已删除 1 个临时文件，释放 878.9 KB',
-          'errors': 0,
-        },
-      ],
-    };
+      'kind': 'orphans',
+      'removed': 2,
+      'bytes': 162000000,
+      'note': errors > 0
+          ? '已删除 2 个孤儿文件（$errors 个删不掉）'
+          : '已删除 2 个孤儿文件，释放 154.5 MB',
+      'errors': errors,
+    },
+    <String, dynamic>{
+      'kind': 'stray_temp',
+      'removed': 1,
+      'bytes': 900000,
+      'note': '已删除 1 个临时文件，释放 878.9 KB',
+      'errors': 0,
+    },
+  ],
+};
 
 /// 造一个假后端。
 ///
@@ -134,6 +133,7 @@ ApiClient fakeApi({
   Map<String, dynamic>? scanJobResult,
   Map<String, dynamic>? cleanJobResult,
   bool scanFails = false,
+
   /// true = 扫描作业**一直显示"进行中"**。
   ///
   /// 用来测"忙碌时关得掉"：真后端扫一个几千首的设备确实要几十秒，
@@ -186,7 +186,8 @@ ApiClient fakeApi({
           'title': '扫描设备',
           'state': 'failed',
           'state_text': '失败',
-          'error': '读不出 iPod 的数据库，没法比对当前状态（InsufficientDataError）。\n'
+          'error':
+              '读不出 iPod 的数据库，没法比对当前状态（InsufficientDataError）。\n'
               '  这通常意味着数据库文件损坏。先在电脑上用 iTunes / Finder 看一眼\n'
               '  这个 iPod 是否正常，必要时用备份恢复 iPod_Control 目录，再回来重试。',
           'percent': 0.0,
@@ -302,11 +303,7 @@ void main() {
       // 顺序：孤儿 / 临时文件 / 断链记录
       expect(boxes[0].value, isTrue, reason: '孤儿文件该默认勾上（纯赚）');
       expect(boxes[1].value, isTrue, reason: '临时文件该默认勾上（纯赚）');
-      expect(
-        boxes[2].value,
-        isFalse,
-        reason: '断链记录要重写整个数据库，默认勾上等于用户点两下就重写库',
-      );
+      expect(boxes[2].value, isFalse, reason: '断链记录要重写整个数据库，默认勾上等于用户点两下就重写库');
     });
 
     testWidgets('没有的类别置灰，且写"没有"', (tester) async {
@@ -356,7 +353,9 @@ void main() {
       await tester.tap(find.text('开始修复'));
       await settle(tester);
 
-      final clean = calls.firstWhere((c) => c.path.endsWith('/api/repair/clean'));
+      final clean = calls.firstWhere(
+        (c) => c.path.endsWith('/api/repair/clean'),
+      );
       expect(clean.body['orphans'], isTrue);
       expect(clean.body['stray_temp'], isTrue);
       expect(
@@ -377,7 +376,9 @@ void main() {
       await tester.tap(find.text('开始修复'));
       await settle(tester);
 
-      final clean = calls.firstWhere((c) => c.path.endsWith('/api/repair/clean'));
+      final clean = calls.firstWhere(
+        (c) => c.path.endsWith('/api/repair/clean'),
+      );
       expect(clean.body['broken_records'], isTrue);
     });
 
@@ -396,10 +397,7 @@ void main() {
       );
       expect(button.onPressed, isNull, reason: '一个都没勾还能点，等于发一个空请求');
 
-      expect(
-        calls.where((c) => c.path.endsWith('/api/repair/clean')),
-        isEmpty,
-      );
+      expect(calls.where((c) => c.path.endsWith('/api/repair/clean')), isEmpty);
     });
 
     testWidgets('没动过手就关掉 → 不触发刷新', (tester) async {
@@ -485,9 +483,7 @@ void main() {
     });
 
     testWidgets('什么都没清到（cleaned=0）→ 不该让调用方刷新', (tester) async {
-      final api = fakeApi(
-        cleanJobResult: cleanResult(cleaned: 0, freed: 0),
-      );
+      final api = fakeApi(cleanJobResult: cleanResult(cleaned: 0, freed: 0));
       tester.view.physicalSize = const Size(1400, 1100);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -603,11 +599,7 @@ void main() {
       final button = tester.widget<TextButton>(
         find.widgetWithText(TextButton, '取消扫描'),
       );
-      expect(
-        button.onPressed,
-        isNotNull,
-        reason: '扫描中按钮禁用 = 用户关不掉窗口',
-      );
+      expect(button.onPressed, isNotNull, reason: '扫描中按钮禁用 = 用户关不掉窗口');
 
       await tester.tap(find.text('取消扫描'));
       await settle(tester);

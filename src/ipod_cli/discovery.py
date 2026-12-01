@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import ctypes
 import os
+import plistlib
+import re
 import shutil
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +26,8 @@ from iopenpod.device import (
 )
 from iopenpod.device.checksum import ChecksumType
 from iopenpod.device.lookup import extract_model_number, get_model_info
+
+from .platform_guidance import connection_guidance, initialization_guidance, mount_example
 
 ITUNES_SUBDIR = Path("iPod_Control") / "iTunes"
 SYSINFO_SUBPATH = Path("iPod_Control") / "Device" / "SysInfo"
@@ -41,7 +46,7 @@ class IpodDevice:
 
     root: Path
     mount_name: str
-    db_path: Path
+    db_path: Path | None
 
     model_number: str = ""
     family: str = ""
@@ -51,9 +56,14 @@ class IpodDevice:
     serial: str = ""
     firewire_guid: str = ""
     checksum: str = ""
+    firmware: str = ""
+    filesystem: str = ""
+    format_label: str = "未知格式"
 
     total_bytes: int = 0
     free_bytes: int = 0
+    battery_percent: int | None = None
+    battery_status: str = "设备未提供"
 
     @property
     def display_name(self) -> str:
@@ -75,6 +85,11 @@ class IpodDevice:
     def is_supported(self) -> bool:
         """Classic 全代走 HASH58，是本工具验证过的路径。"""
         return self.is_classic and self.checksum == "HASH58"
+
+    @property
+    def has_database(self) -> bool:
+        """Whether the iPod has a usable music database yet."""
+        return self.db_path is not None
 
     @property
     def free_text(self) -> str:
@@ -163,6 +178,133 @@ def human_size(num_bytes: int) -> str:
             return f"{size:.1f} {unit}"
         size /= 1000
     return f"{size:.1f} TB"
+
+
+def classify_disk_format(filesystem: str) -> str:
+    """把系统返回的文件系统名称归为界面需要的两类。"""
+    normalized = filesystem.strip().lower()
+    if not normalized:
+        return "未知格式"
+    mac_markers = ("hfs", "apfs", "mac os extended")
+    if any(marker in normalized for marker in mac_markers):
+        return "MacOS 格式"
+    return "Windows 格式"
+
+
+def _macos_filesystem(mount: Path) -> str:
+    """用 diskutil 的 plist 输出读取卷格式，避免解析本地化文本。"""
+    try:
+        completed = subprocess.run(
+            ["diskutil", "info", "-plist", str(mount)],
+            capture_output=True,
+            check=False,
+            timeout=5,
+        )
+        if completed.returncode != 0 or not completed.stdout:
+            return ""
+        info = plistlib.loads(completed.stdout)
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException):
+        return ""
+    for key in ("FilesystemName", "FilesystemType", "FileSystemPersonality"):
+        value = str(info.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _windows_filesystem(mount: Path) -> str:
+    """通过 Win32 卷接口读取 FAT32/exFAT/NTFS 等文件系统名称。"""
+    try:
+        buffer = ctypes.create_unicode_buffer(64)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(  # type: ignore[attr-defined]
+            str(mount), None, 0, None, None, None, buffer, len(buffer)
+        )
+        return buffer.value if ok else ""
+    except Exception:
+        return ""
+
+
+def probe_filesystem(mount: Path, fallback: str = "") -> tuple[str, str]:
+    """返回（原始文件系统名，面向用户的格式分类）。"""
+    filesystem = ""
+    if sys.platform == "darwin":
+        filesystem = _macos_filesystem(mount)
+    elif sys.platform == "win32":
+        filesystem = _windows_filesystem(mount)
+    filesystem = filesystem or fallback.strip()
+    return filesystem, classify_disk_format(filesystem)
+
+
+def _int_percent(value: object) -> int | None:
+    """把 IOKit 中可能是整数或字符串的电量值收敛到 0..100。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if 0 <= number <= 100 else None
+
+
+def _walk_plist(value: object):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _walk_plist(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_plist(child)
+
+
+def probe_macos_battery(serial: str) -> tuple[int | None, str]:
+    """从 macOS I/O Registry 读取 USB iPod 报告的实时电量。
+
+    部分经典 iPod 在磁盘模式下不发布电池属性。此时返回明确的不可用状态，
+    不能用存储容量、连接时长等数据猜一个百分比。
+    """
+    if sys.platform != "darwin":
+        return None, "仅 macOS 可读取"
+    try:
+        completed = subprocess.run(
+            ["ioreg", "-a", "-r", "-l", "-c", "IOUSBHostDevice"],
+            capture_output=True,
+            check=False,
+            timeout=5,
+        )
+        if completed.returncode != 0 or not completed.stdout:
+            return None, "设备未提供"
+        registry = plistlib.loads(completed.stdout)
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException):
+        return None, "设备未提供"
+
+    wanted = re.sub(r"\s+", "", serial).casefold()
+    candidates: list[dict] = []
+    for node in _walk_plist(registry):
+        node_serial = str(
+            node.get("USB Serial Number")
+            or node.get("kUSBSerialNumberString")
+            or node.get("Serial Number")
+            or ""
+        )
+        compact = re.sub(r"\s+", "", node_serial).casefold()
+        name = str(node.get("USB Product Name") or node.get("IORegistryEntryName") or "")
+        if (wanted and compact == wanted) or (not wanted and "ipod" in name.casefold()):
+            candidates.append(node)
+
+    keys = (
+        "BatteryCurrentCapacity",
+        "CurrentCapacity",
+        "BatteryPercent",
+        "BatteryLevel",
+        "BatteryCharge",
+    )
+    for node in candidates:
+        for nested in _walk_plist(node):
+            for key in keys:
+                percent = _int_percent(nested.get(key))
+                if percent is not None:
+                    return percent, "实时读取"
+    return None, "设备未提供"
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -268,8 +410,9 @@ def probe_mount(mount: Path) -> IpodDevice | None:
         return None
 
     db_path = _find_database(mount)
-    if db_path is None:
-        # 有 iPod_Control 但没有数据库——可能是刚格式化过，也可能是别的设备
+    sysinfo_path = mount / SYSINFO_SUBPATH
+    if not sysinfo_path.is_file():
+        # 没有 SysInfo 也没有数据库时，无法把普通磁盘和 iPod 区分开。
         return None
 
     device = IpodDevice(
@@ -286,6 +429,21 @@ def probe_mount(mount: Path) -> IpodDevice | None:
 
     device.serial = str(sysinfo.get("pszSerialNumber") or sysinfo.get("SerialNumber") or "")
     device.firewire_guid = str(sysinfo.get("FirewireGuid") or "")
+    device.firmware = str(
+        sysinfo.get("visibleBuildID")
+        or sysinfo.get("VisibleBuildID")
+        or sysinfo.get("BuildID")
+        or sysinfo.get("FirmwareVersion")
+        or ""
+    )
+    fallback_format = str(
+        sysinfo.get("VolumeFormat")
+        or sysinfo.get("reported_volume_format")
+        or ""
+    )
+    device.filesystem, device.format_label = probe_filesystem(
+        mount, fallback=fallback_format
+    )
 
     raw_model = str(sysinfo.get("ModelNumStr") or "")
     model_number = extract_model_number(raw_model) if raw_model else None
@@ -313,6 +471,10 @@ def probe_mount(mount: Path) -> IpodDevice | None:
     except OSError:
         pass
 
+    device.battery_percent, device.battery_status = probe_macos_battery(
+        device.serial
+    )
+
     return device
 
 
@@ -326,8 +488,8 @@ def find_ipods() -> list[IpodDevice]:
     return found
 
 
-def require_ipod(path: str | Path | None = None) -> IpodDevice:
-    """解析用户指定的路径，或自动找唯一的一台 iPod。
+def require_connected_ipod(path: str | Path | None = None) -> IpodDevice:
+    """解析已连接的 iPod，即使设备尚未生成音乐数据库。
 
     路径不合法／找不到／有多台却没说用哪台时，抛出带中文说明的错误。
     """
@@ -339,23 +501,21 @@ def require_ipod(path: str | Path | None = None) -> IpodDevice:
             raise DeviceNotFoundError(
                 f"这个路径不像 iPod 根目录：{root}\n"
                 f"  期望在里面能找到 iPod_Control 文件夹。\n"
-                f"  请指向 iPod 的盘符或挂载点（例如 D:\\ 或 /Volumes/IPOD）。"
+                f"  请指向 iPod 的挂载点（例如 {mount_example()}）。"
             )
         device = probe_mount(root)
         if device is None:
             raise DeviceNotFoundError(
-                f"在 {root} 里找到了 iPod_Control，但没有可用的 iTunesDB。\n"
-                f"  如果这台 iPod 从未被 iTunes 同步过，请先用 iTunes 同步一次以生成数据库。"
+                f"这个路径包含 iPod_Control，但缺少可识别的 SysInfo：{root}\n"
+                f"  请确认指向 iPod 根目录，而不是 iPod_Control 子目录。"
             )
         return device
 
     devices = find_ipods()
     if not devices:
         raise DeviceNotFoundError(
-            "没有找到 iPod。请检查：\n"
-            "  1. iPod 已连接并已挂载（在「此电脑」里能看到它）\n"
-            "  2. iPod 不是处于磁盘模式锁定状态\n"
-            "  3. 或者直接用 --ipod 参数指定盘符，例如：--ipod D:\\"
+            f"没有找到 iPod。{connection_guidance()}\n"
+            f"也可以用 --ipod 指定挂载点，例如：--ipod {mount_example()}"
         )
     if len(devices) > 1:
         listing = "\n".join(f"    {d.mount_name}  ({d.display_name})" for d in devices)
@@ -363,6 +523,17 @@ def require_ipod(path: str | Path | None = None) -> IpodDevice:
             f"找到多台 iPod，请用 --ipod 指定要用哪一台：\n{listing}"
         )
     return devices[0]
+
+
+def require_ipod(path: str | Path | None = None) -> IpodDevice:
+    """返回已有音乐数据库、可供读写操作使用的 iPod。"""
+    device = require_connected_ipod(path)
+    if not device.has_database:
+        raise DeviceNotFoundError(
+            f"已识别到 iPod（{device.display_name}），但设备上还没有 iTunesDB。\n"
+            f"  {initialization_guidance()}生成音乐数据库后再使用本工具。"
+        )
+    return device
 
 
 def describe(device: IpodDevice) -> str:

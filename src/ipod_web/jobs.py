@@ -130,6 +130,8 @@ class Job:
 
     #: 内部用：请求取消的标志
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    _cancel_callbacks: list[Callable[[], None]] = field(default_factory=list, repr=False)
+    _cancel_callbacks_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _next_seq: int = 0
 
     #: 最后一次**有推进**（记日志 / 报进度）的时刻。
@@ -353,6 +355,26 @@ class JobHandle:
         if self.cancelled:
             raise JobCancelled()
 
+    def register_cancel_callback(self, callback: Callable[[], None]) -> None:
+        """Register a best-effort immediate stop hook for an external process.
+
+        Python worker threads are deliberately not force-killed because doing so
+        while committing iTunesDB can corrupt the device.  Subprocesses, however,
+        can be terminated safely and should not make the user wait for a timeout.
+        """
+        with self._job._cancel_callbacks_lock:
+            if self.cancelled:
+                callback()
+                return
+            self._job._cancel_callbacks.append(callback)
+
+    def unregister_cancel_callback(self, callback: Callable[[], None]) -> None:
+        with self._job._cancel_callbacks_lock:
+            try:
+                self._job._cancel_callbacks.remove(callback)
+            except ValueError:
+                pass
+
     def log(self, text: str, level: str = "info") -> None:
         self._job.add_log(text, level)
 
@@ -449,6 +471,43 @@ class JobHandle:
         # 界面上光转圈看不出在干嘛
         if entry["status"] == "downloading":
             self._job.current = entry["name"]
+
+    def on_file(
+        self,
+        index: int,
+        total: int,
+        name: str,
+        status: str,
+        *,
+        size: int = 0,
+        reason: str = "",
+    ) -> None:
+        """Record structured progress for conversion/import file jobs."""
+        self.check_cancelled()
+        if index <= 0:
+            return
+        entry = {
+            "index": int(index),
+            "name": name,
+            "artist": "",
+            "song_id": 0,
+            "status": status,
+            "size": max(int(size), 0),
+            "reason": reason,
+        }
+        while len(self._job.items) < index:
+            self._job.items.append({})
+        self._job.items[index - 1] = entry
+        self._job.total = max(int(total), 0)
+        if status in ("done", "failed"):
+            self._job.done = sum(
+                1
+                for item in self._job.items
+                if item.get("status") in ("done", "failed")
+            )
+        if status == "downloading":
+            self._job.current = name
+        self._job.mark_progress()
 
     def finish(self, **result: Any) -> None:
         self._job.result.update(result)
@@ -664,6 +723,12 @@ class JobManager:
     def _run(self, job: Job, body: Callable[[JobHandle], Any]) -> None:
         handle = JobHandle(job)
         try:
+            # 排队中的作业可能在工作线程拿到它之前就被取消。提前结束，
+            # 不要让取消后的作业短暂进入 running，更不要执行设备读写。
+            if handle.cancelled:
+                job.state = "cancelled"
+                job.add_log("排队期间已取消", "warn")
+                return
             job.state = "running"
             job.started_at = time.time()
             # 阶段起点也设上：没换过 stage 的作业（比如纯下载）靠它算速度，
@@ -730,8 +795,30 @@ class JobManager:
         if job is None or job.is_finished:
             return False
         job._cancel.set()
-        job.add_log("收到取消请求，将在当前这一首结束后停止", "warn")
+        with job._cancel_callbacks_lock:
+            callbacks = list(job._cancel_callbacks)
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception as exc:  # noqa: BLE001 - cancellation must continue
+                job.add_log(f"停止外部进程失败：{type(exc).__name__}: {exc}", "warn")
+        job.add_log("已请求取消；正在停止当前进程并清理临时文件", "warn")
         return True
+
+    def cancel_queued(self) -> int:
+        """取消所有尚未开始的作业，返回实际取消的数量。
+
+        排队作业仍由单线程 executor 收尾，但 ``_run`` 会在进入作业体前
+        再检查一次取消标志，因此不会开始读写 iPod 或访问平台接口。
+        """
+        cancelled = 0
+        for job in self.list_jobs():
+            if job.state != "queued":
+                continue
+            job._cancel.set()
+            job.add_log("已从任务队列中取消", "warn")
+            cancelled += 1
+        return cancelled
 
     # ── 等待（测试和优雅退出用）──────────────────────────────────────
 
@@ -740,8 +827,9 @@ class JobManager:
         return self._idle.wait(timeout)
 
     def shutdown(self, wait: bool = True) -> None:
-        # 先请求取消所有排队的，否则 shutdown 会一直等它们跑完
+        # 先请求取消所有未结束作业。只取消排队项会让正在等待扫码的登录作业
+        # 继续活到二维码超时，应用窗口虽然关了，进程和测试却迟迟退不干净。
         for job in self.list_jobs():
-            if job.state == "queued":
-                job._cancel.set()
+            if not job.is_finished:
+                self.cancel(job.id)
         self._executor.shutdown(wait=wait, cancel_futures=True)

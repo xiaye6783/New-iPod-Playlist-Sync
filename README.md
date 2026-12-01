@@ -1,234 +1,266 @@
 <p align="center">
-  <img src="app/windows/runner/resources/app_icon.png" width="120" alt="iPod-Playlist-Sync">
+  <img src="app/assets/images/app_icon.png" width="120" alt="iPod Playlist Sync 应用图标">
 </p>
 
 # iPod-Playlist-Sync
 
-把**WYY音乐**的歌单和「我喜欢的音乐」下载到电脑，再同步进 **iPod Classic**。
-注意：本项目仅适配了单一型号（A1238），其他型号参考项目[iOpenPod](https://github.com/TheRealSavi/iOpenPod) 适配。
+一个面向经典 iPod 的桌面端音乐与媒体管理工具，支持 macOS 和 Windows。
 
-命令行 + 中文桌面端（Flutter），扫码登录即可用，不依赖 iTunes。
+项目基于 [Cle2333/iPod-Playlist-Sync](https://github.com/Cle2333/iPod-Playlist-Sync)
+继续开发，保留原项目的 iPod 数据库、ArtworkDB、HASH58 签名和网易云音乐同步能力，
+并扩展了图形界面、QQ 音乐、本地媒体管理、格式转换、照片与视频管理、设备信息以及
+机械硬盘友好的低负载读写流程。
 
-> 为什么需要它：iPod Classic 在 macOS 10.15 之后被移除了支持，Windows 上的 iTunes 也早停了；
-> 而WYY下载下来的歌（FLAC 无标签、m4a 是加密容器、VIP 曲目只给 30 秒试听）也不能直接
-> 丢进 iPod。中间这一段——**格式转换、标签与封面补全、写进 iTunesDB、算对校验签名**——
-> 是这个项目在做的事。
+> 本项目不提供、不内置、不分发音乐内容，也不绕过音乐平台的付费权限。请只处理自己
+> 拥有合法使用权的内容，并遵守所在地区法律和相关平台协议。
 
----
+## 下载与系统要求
 
-## ⚠️ 免责声明
+### 桌面系统兼容性
 
-**仅供学习与个人技术研究使用；禁止商业用途；严禁用于盗版传播。**
+| 系统 | 最低版本 | 支持架构 | 当前状态 |
+| --- | --- | --- | --- |
+| macOS | **macOS 12 Monterey** | Intel x86_64、Apple Silicon arm64 | 已构建并验证 Universal App |
+| Windows | **Windows 10 64 位** | x86_64（x64） | 已打包，并在 Windows 10/11 完成功能测试 |
+| Windows 11 ARM | Windows 11 | 通过系统的 x64 仿真运行 | 可使用 x64 包；不是原生 ARM64 构建 |
+| Windows 7/8.1 | - | - | 不支持 |
+| Windows 32 位 | - | x86 | 不支持 |
 
-* 本工具**不提供、不内置、不分发任何音乐内容**，也不绕过任何付费机制。所有音乐都来自使用者
-  **自己的账号**（需自行登录，且仅限该账号本就有权访问的内容）。
-* 下载的内容**仅供个人在自有设备上收听**，请勿分享、上传或以任何形式传播。
-* 请自行确认使用行为符合所在地区法律及平台用户协议。因使用本软件产生的一切后果由使用者承担。
+macOS 的最低版本由 Xcode 工程、Podfile 和发行构建脚本统一设置为 `12.0`。低于
+macOS 12 的系统无法保证启动或正常运行。
 
-只想「把本地已有的音乐放进 iPod」的话，用 `ipod import` 即可，完全不需要接入任何音乐平台。
+### 发行包
 
----
+macOS Universal（Intel 与 Apple Silicon 通用）：
 
-## 能做什么
-
-* 把WYY歌单 / 「我喜欢的音乐」下载到电脑
-* 同步时**按在线歌单在 iPod 上建同名播放列表**并填好曲子
-* 在 iPod 上管理播放列表：新建、改名、删除、加歌进来、移出
-* 把电脑上的本地音乐导进 iPod
-* 设备信息、备份 / 还原、数据库修复（清孤儿文件 / 断链记录）、批量删除
-
-**支持机型**：iPod Classic 6th / 7th Gen（HASH58 签名）。其它机型没在真机上验过。
-
-## 下载即用（推荐）
-
-去 [Releases](https://github.com/Cle2333/iPod-Playlist-Sync/releases) 下
-`iPod-Playlist-Sync-v*-windows-x64.zip`，解压，双击 `ipod_manager.exe`。
-
-**不需要装任何东西**——Python 运行时、node 运行时、WYY API 都在包里，也不需要联网初始化。
-（包约 99 MB：里面带着 CPython 3.13 和 Node 22 两个运行时，以及WYY API 那一整套。）
-
-数据都在 `%APPDATA%\com.example\ipod_manager\data\.ncm\`：
-
-```
-.ncm/
-  ncm.db          登录态、下载/同步记录
-  cache/          下载的歌曲缓存
-  logs/           后端日志（backend-<日期>.log）
+```text
+dist/iPod-Playlist-Sync-macOS-Universal.zip
 ```
 
-备份这个目录就等于备份全部状态。**出问题先看 `logs/`**——嵌入模式下界面看不到控制台。
+Windows 10/11 x64：
 
-**从 v0.1.0 升级**：旧版数据在"你运行命令的那个目录"下的 `.ncm\`，新版不认那个位置，把这个
-目录拷到上面那个路径即可，否则要重新扫码登录。
+```text
+release/iPod-Playlist-Sync-v0.4.0-windows-x64.zip
+```
 
-## 快速开始
+完整源码：
 
-1. 双击 `ipod_manager.exe`
-2. 「设置」→ 登录WYY（扫码）
-3. 插上 iPod，等它出现在「此电脑」里
-4. 「歌单」页挑歌 → 下载 → 同步；或在「iPod 音乐管理」页整理设备上的歌与播放列表
-5. 传的过程中看「**进度**」页：它显示当前阶段（读取歌单 → 下载到本地 → 写入 iPod →
-   把 N MB 刷到设备 → 重建数据库并签名）和进度条。**只要进度条还在动，就说明在干活**
-   ——无损档要把每首 FLAC 转成 ALAC，几百首要几分钟，那几分钟里进度条会一直在走。
+```text
+dist/iPod-Playlist-Sync-Source-0.4.0.zip
+```
 
----
+发行包已经包含应用运行所需的 Python、Node.js、FFmpeg 和相关依赖，不需要用户另外
+安装 Python、Flutter、uv 或 Node.js。
 
-## 它解决什么问题
+## 主要功能
 
-| 环节 | 难点 | 这个项目怎么处理 |
-| --- | --- | --- |
-| 拿到歌 | WYY没有官方批量下载；直连 API 要处理登录态、音质档位、风控 | 本地起 [api-enhanced](https://github.com/Binaryify/NeteaseCloudMusicApi) 取数据，下载器**严格串行 + 限速** |
-| 文件变成能播的 | FLAC 无标签、m4a 是加密容器、部分曲目只给 30 秒试听 | 补标签+内嵌封面、必要时 ffmpeg 转码、**下载后比对时长揪出试听片段** |
-| 写进 iPod | iTunesDB 是私有二进制格式；HASH58 签名算错，iPod 会判定"数据库损坏"并重建 | 裁剪复用 [iOpenPod](https://github.com/TheRealSavi/iOpenPod) 内核，写入前后各一道校验 |
-| 好用 | 命令行记不住参数，同步状况看不见 | 中文桌面端，每首歌标出「未下载 / 已下载 / 已同步」 |
+### iPod 音乐管理
 
-桌面端是 Flutter，后端是 FastAPI，**两者嵌在同一个进程里**——用户不用装 Python、不用装 uv、
-不用管子进程有没有杀干净。桌面端「iPod 音乐管理」页的多选、删除确认、歌单管理都有对应的
-后端接口与测试；写入一律"先预览、后执行"，删除歌单还会带一次性确认令牌。
+- 拖拽或批量选择本地歌曲并导入 iPod。
+- 查看、播放、暂停、搜索和批量删除设备内歌曲。
+- 新建、改名和删除 iPod 播放列表，向播放列表添加或移除歌曲。
+- 编辑歌曲封面、标题、艺人、专辑、发行日期和歌词。
+- 支持导入 `.lrc` 歌词；MP3 使用 ID3v2.3 标签，并按 iTunes 兼容方式保存歌词。
+- 导入前检查内容摘要和文件名冲突，可选择替换或跳过。
+- 数据库写入失败时回滚本次文件和标签修改，减少半完成写入与孤儿文件。
 
-## 从源码跑
+### 照片与视频
+
+- “iPod 相册”按照片和视频分栏管理。
+- 支持拖拽导入、预览、打开、多选和批量删除。
+- 根据已识别的 iPod 型号检测照片与视频能力；不支持时停用写入并说明原因。
+
+### 设备与个人信息
+
+- 查看设备名称、型号、序列号、固件版本、电量、磁盘格式、总容量和可用容量。
+- 编辑 iPod 名称并安全弹出设备。
+- 管理通讯录、日历、待办事项和 `Notes` 备忘录，支持多语言文本和再次编辑。
+- 任务队列集中显示导入、删除、转换和同步进度，并支持取消等待中的任务。
+- 设备插入后按需扫描；内容发生变化时才刷新，避免机械硬盘被反复全盘读取。
+
+### 在线音乐平台
+
+- 支持网易云音乐和 QQ 音乐账号。
+- 平台账号、歌单、缓存、下载记录和登录状态相互隔离。
+- 登录后显示对应平台的歌单、收藏与搜索入口。
+- 仅下载当前账号有权访问的完整歌曲；会员或购买权限不足时会显示相应提示。
+- 关闭二维码登录窗口后会立即取消登录轮询，不在后台遗留登录任务。
+
+### 格式转换
+
+- 常见音频和视频输入可转换为 MP3 或 WAV。
+- 可识别 NCM、MGG、MFLAC、KGG、KGM 和 KGMA 等媒体容器。
+- 加密媒体会先尝试使用本地可用的合法解码信息进行解包，再交给 FFmpeg 转换。
+- 转换结果可播放、编辑标签、删除或继续同步到 iPod。
+
+能否处理特定加密文件取决于文件完整性、密钥和本地解码器。本项目不保证所有受保护
+内容均可转换，也不会绕过账号权限或数字版权保护。
+
+## iPod 支持范围
+
+重点支持 **iPod Classic 6th / 7th Gen**，包括 HASH58 数据库签名。其它 iPod 型号会
+先执行能力检测；未经真机验证的型号可能只开放部分功能。
+
+首次进行写入操作前，请备份完整的 `iPod_Control` 目录。导入、删除、数据库重建或
+签名期间不要拔出设备，应使用应用左下角的“弹出 iPod”或系统安全弹出功能。
+
+## 安装与使用
+
+### macOS
+
+1. 解压 `iPod-Playlist-Sync-macOS-Universal.zip`。
+2. 打开 `iPod Playlist Sync.app`。
+3. 如果系统阻止首次启动，请在 Finder 中右键应用并选择“打开”，或前往
+   “系统设置 → 隐私与安全性”允许打开。
+
+当前本地发行包使用 ad-hoc 签名，未经过 Apple notarization。公开分发时应使用自己的
+Developer ID 证书重新签名并进行公证。
+
+### Windows
+
+1. 解压 `iPod-Playlist-Sync-v0.4.0-windows-x64.zip`，不要直接在压缩包内运行。
+2. 双击 `ipod_manager.exe`。
+3. 插入 iPod 后，等待设备出现在文件资源管理器和应用顶部状态栏中。
+
+Windows 版本已经完成打包和功能测试。Windows 11 ARM 设备可通过系统自带的 x64 仿真
+运行该安装包；当前不提供原生 ARM64 或 32 位 x86 版本。
+
+### 基本流程
+
+1. 启动应用并连接 iPod。
+2. 在“账号”中登录需要使用的音乐平台；只管理本地文件时无需登录。
+3. 在“歌单”“iPod 音乐管理”“iPod 相册”或“格式转换”中执行操作。
+4. 在“进度”中查看下载、导入、转换、数据库重建和签名状态。
+5. 所有写入任务完成后，使用“弹出 iPod”安全弹出设备。
+
+## 数据目录与迁移
+
+应用包名为 `com.xiaye.ipod-playlist-sync`。数据通常保存在：
+
+- macOS：`~/Library/Application Support/com.xiaye.ipod-playlist-sync/data/`
+- Windows：`%APPDATA%\com.xiaye.ipod-playlist-sync\data\`
+
+网易云音乐使用 `.ncm/`，QQ 音乐使用 `.qqmusic/`，两者不会共用账号状态或歌曲缓存。
+应用检测到旧包名 `com.cle2333.ipod-playlist-sync` 或 Windows 旧目录
+`com.example\ipod_manager` 时，会询问是否迁移数据。也可以在“设置 → 主界面设置 →
+数据转移”中手动迁移或删除旧数据。
+
+## 从源码运行
+
+开发环境需要：
+
+- Python 3.11 或更高版本及 [uv](https://docs.astral.sh/uv/)
+- Flutter SDK
+- macOS：Xcode，系统版本 macOS 12 或更高
+- Windows：Visual Studio 2022，并安装“使用 C++ 的桌面开发”工作负载
+
+安装后端依赖并运行环境检查：
 
 ```bash
-# 后端（命令行用法 / 开发）
 uv sync
-uv run ipod doctor              # 环境自检
-uv run ipod-web                 # 只起后端（默认 127.0.0.1:8765）
+uv run ipod doctor
+```
 
-# 桌面端
+运行桌面端：
+
+```bash
 cd app
-cp ../tools/setup_flutter_env.ps1 .   # 或自行设置国内镜像
 flutter pub get
-flutter run -d windows
+flutter run -d macos
+# Windows 上使用：flutter run -d windows
 ```
 
-后端默认**嵌入**在桌面端里。开发时想退回"外挂子进程"模式（改后端代码不用重编译）：
+桌面发行版默认使用进程内嵌后端。开发时若需单独运行后端，可使用：
 
 ```bash
-IPOD_MANAGER_EXTERNAL_BACKEND=1 flutter run -d windows
+uv run ipod-web
+cd app
+IPOD_MANAGER_EXTERNAL_BACKEND=1 flutter run -d macos
 ```
 
-打 Windows 发行版：
+## 构建发行版
+
+### macOS Universal
+
+必须在安装了 Xcode 的 macOS 12 或更高版本主机上执行：
 
 ```bash
-uv run python tools/build_windows_release.py      # 组装 → 装依赖 → 打 node → flutter build
-uv run python tools/package_release.py --version 0.3.0
+env -u PYTHONPATH uv run python3.11 tools/build_macos_release.py --arch universal
 ```
 
-## 命令行
+构建器会检查应用包内原生二进制是否同时包含 `arm64` 和 `x86_64`，完成签名验证后输出：
 
-| 命令 | 作用 |
-| --- | --- |
-| `doctor` | 环境自检：Python / ffmpeg / 内核 / 设备 |
-| `info` | 设备信息（型号 / 序列号 / 签名方案 / 容量 / 曲目统计） |
-| `list` | 列出曲目，可按艺人 / 专辑 / 流派 / 播放列表筛选和搜索 |
-| `import` | 导入（PC → iPod），含判重、转码、封面 |
-| `export` | 导出（iPod → PC），按艺人 / 专辑分目录 |
-| `remove` | 删除曲目（**必须先指定筛选条件**） |
-| `verify` | 健康检查：签名 / 封面 / 文件 / 播放列表一致性 |
-| `backup` / `restore` | 备份整个 `iPod_Control` / 从备份还原 |
-| `rename` | 改 iPod 的名字 |
+```text
+dist/iPod-Playlist-Sync-macOS-Universal.zip
+```
 
-`--ipod` 省略时会自动扫描盘符找 iPod；找不到或有多台时才需手动指定（如 `--ipod D:\`）。
+### Windows x64
 
-三个入口：**`ipod`** 管设备本身，**`ipod-sync`** 管WYY（`plan`/`download`/`push`/`login`/`status`），
-**`ipod-web`** 是桌面端的后端（一般由 app 自动拉起）。
+必须在 Windows 10/11 x64 和 Visual Studio C++ 工具链中执行：
+
+```powershell
+uv run python tools/build_windows_release.py --arch x64
+uv run python tools/package_release.py --version 0.4.0 --arch x64 --skip-build
+```
+
+详细构建和真机验收步骤见 [release/打包说明.md](release/打包说明.md)。
+
+### 源码包
+
+```bash
+uv run python tools/package_source.py --version 0.4.0
+```
+
+源码归档会排除账号数据库、登录态、歌曲缓存、虚拟环境、本机构建缓存、Pods、旧发行包
+和其它生成文件。
 
 ## 测试
 
 ```bash
-uv run pytest                 # 后端：跑在 tmp 目录的虚拟 iPod 上，不碰真机也不碰真网络
-cd app && flutter test        # 桌面端
+uv run pytest
+uv run ruff check src tests tools
+
+cd app
+flutter analyze
+flutter test
 ```
 
-这里**故意不写测试条数**——那种数字隔几天就过期，然后没人改，反而变成误导。
+自动化后端测试使用临时目录中的虚拟 iPod，不会写入真实设备。Windows 发行包已完成
+打包和功能测试；不同 iPod 型号、固件和磁盘状态仍应按照备份、彩排、真机验收的顺序
+进行验证。
 
-涉及真机写入的验证流程（备份 → 彩排 → 上真机）见 `release/打包说明.md`；
-`tools/` 下有一整套脚本：`verify_embedded_release.py`（发行版自检）、
-`verify_device_flow.py`（对一台 iPod 做完整读写往返，支持彩排目录）、
-`rehearsal_from_backup.py`（用真机备份搭一台彩排 iPod）。
+## 项目结构
 
-## 目录结构
-
-```
-src/iopenpod/     裁剪自 iOpenPod 的内核（iTunesDB / ArtworkDB / HASH58 / FAT32 安全写入）
-src/ipod_cli/     自写部分：设备操作、导入导出、WYY同步
-  ncm/server.py   拉起并收掉自带的WYY API 子进程（含孤儿防护）
-src/ipod_web/     FastAPI 后端：路由 + 单线程作业队列
-  paths.py        数据目录推导与迁移
-app/              Flutter 桌面端
-  python/main.py  嵌入模式入口（serious_python 在独立线程里跑它）
-  node/launcher.js 自带WYY API 的启动器（父进程看门狗）
-tests/            后端测试    app/test/  桌面端测试
-tools/            构建与验证脚本
-docs/             技术文档（见下）
+```text
+src/iopenpod/   iTunesDB、ArtworkDB、HASH58 和设备读写内核
+src/ipod_cli/   设备操作、媒体标签、格式转换及平台同步逻辑
+src/ipod_web/   FastAPI 路由、设备状态和串行任务队列
+app/            Flutter 桌面端及嵌入式后端入口
+tests/          Python 后端和虚拟设备测试
+app/test/       Flutter 界面与交互测试
+tools/          构建、打包、迁移和发行版验证脚本
+docs/           iPod 数据库、签名及同步流程文档
 ```
 
-## 文档
+## 与原项目的关系
 
-`docs/` 里是从开发过程沉淀下来的，不是事后补的说明：
+上游项目提供了网易云音乐歌单同步、iPod Classic 管理、iTunesDB/ArtworkDB 写入和
+HASH58 签名等核心基础。本项目在其上继续增加：
 
-| 文档 | 内容 |
-| --- | --- |
-| [WYY → iPod 同步方案](docs/WYY%20→%20iPod%20同步方案.md) | 全链路实测：可下载率、音质档位陷阱、限速表现、真机验证记录 |
-| [iPod 存储原理与 HASH58 签名](docs/iPod%20存储原理与%20HASH58%20签名.md) | iTunesDB/ArtworkDB 二进制布局、签名算法、FAT32 写入注意事项 |
-| [ipod-cli 精简版 iPod 工具](docs/ipod-cli%20精简版%20iPod%20工具.md) | 命令行工具的设计与用法 |
-| [iOpenPod 源码架构](docs/iOpenPod%20源码架构.md) | 上游结构，以及裁掉了什么、为什么 |
-| [架构选型调研](docs/架构选型调研-单语言还是一体化.md) | "要不要改成一体的"——查了哪些方案、实测数据、为什么选嵌入 Python |
+- macOS 与 Windows 桌面发行版和完整图形界面；
+- QQ 音乐平台隔离、账号管理、搜索和下载流程；
+- 本地音乐、照片、视频、个人信息和设备设置管理；
+- 媒体标签、封面、歌词编辑以及格式转换；
+- 串行任务队列、可取消操作、扫描缓存和机械硬盘低负载策略；
+- 数据迁移、发行包自检和干净源码归档。
 
-文档和代码对不上时**以代码为准**——文档记录的是当时的事实。
+第三方组件及许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。本项目和上游
+项目的许可证见 [LICENSE](LICENSE)。版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 常见问题
+## 免责声明
 
-**音质有哪些档位？** 三档：标准 (128k) / 极高 (320k) / 无损 (FLAC)，默认 320k。
-WYY的 `hires` / `jymaster` / `jyeffect` **故意不提供**——那是 24bit+ 或空间音频，
-iPod Classic 播不了，下下来也是废文件。请求无损拿不到时会**往下**退到 320k，
-绝不往上够。按无损全库算约 144 GB，80GB 的机器装不下；320k 约 40 GB，装得下。
+本项目仅供学习、个人技术研究和管理自有设备使用。软件不保证兼容所有 iPod 型号、
+固件、文件系统、音乐平台账号权限或加密媒体。因数据库写入、文件损坏、设备老化、
+平台限制、操作系统更新或使用本软件造成的数据损失，由使用者自行承担。
 
-**低音失真 / 听着破？** 先确认不是音源本身——这是最常见的原因，尤其华语流行。
-用 ffmpeg 量一下真峰值（True Peak）就知道：
-
-```bash
-ffmpeg -i "某首歌.flac" -af loudnorm=print_format=json -f null - 2>&1 | grep input_tp
-```
-
-`input_tp` **超过 0 dBTP 就是音源已经削波**，波形在混音阶段被推过了上限，低音
-那一段最先被削平——这个失真从下载的那一刻就存在了，跟 iPod 和本工具都无关。
-实测 8 首随机抽的WYY曲目里 **6 首超过 0**，响度普遍在 -7 ~ -13 LUFS（压得
-很狠的现代母带；流媒体平台一般以 -14 为标准）。
-
-无损会比 320k "好一点"，因为**两者是同一个已经削了的母带**：无损是原样，
-320k 是在它上面再压一道有损编码，解码时的峰值过冲会让本来顶在 0 的采样点更高
-——**二次削波**。
-
-能做的：① 关掉 iPod 的 EQ（往低频加增益会削得更狠）和 Sound Check；② 换个
-低频量少的耳机试试；③ 同一首歌在WYY上常有多个版本（原版/重制/不同专辑），
-母带不一样，换个版本可能就干净了。
-
-**这个工具会不会动我的音频？** 不会。`mp3` / `m4a` / `wav` 这些 iPod 原生格式
-**原样拷贝**（一个字节都不改）；`flac` 等转换目标是**无损 ALAC**（强制 16bit，
-44.1kHz 不重采样）。两条路都没有二次压缩。
-
-## 更新日志
-
-每个版本改了什么见 **[CHANGELOG.md](CHANGELOG.md)**——只记用户能感知的变化，
-重构和文档错别字那种不占篇幅（要看得细就 `git log`）。
-
-## 引用的项目
-
-| 项目 | 用在哪 | 许可 |
-| --- | --- | --- |
-| [iOpenPod](https://github.com/TheRealSavi/iOpenPod) | iTunesDB / ArtworkDB 读写、HASH58 签名、FAT32 安全写入 | MIT |
-| [api-enhanced](https://github.com/Binaryify/NeteaseCloudMusicApi) | 本地WYY API（随发行版打包） | MIT |
-| [serious-python](https://github.com/flet-dev/serious-python) | 把 CPython 嵌进桌面应用 | Apache-2.0 |
-| [mutagen](https://github.com/quodlibet/mutagen) | 读写音频标签 | GPL-2.0 |
-| [pycryptodome](https://github.com/Legrandin/pycryptodome) | HASH58 派生密钥的 AES | BSD-2 |
-| [FastAPI](https://github.com/fastapi/fastapi) / [uvicorn](https://github.com/encode/uvicorn) | 后端 | MIT / BSD |
-| [Flutter](https://github.com/flutter/flutter) | 桌面端界面 | BSD-3 |
-| [ffmpeg](https://ffmpeg.org/) | 音频转码（外部命令，可选） | LGPL/GPL |
-
-Node.js 与 CPython 运行时也随 Windows 发行版分发。裁剪范围、上游 commit 与全部许可文本见
-`THIRD_PARTY_NOTICES.md`。
-
-## 许可
-
-MIT。内核部分版权归 iOpenPod 作者，详见 `THIRD_PARTY_NOTICES.md`。
+在修改 iPod 内容之前，请始终保留可恢复的完整备份。

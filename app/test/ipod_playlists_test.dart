@@ -69,7 +69,8 @@ Map<String, dynamic> playlistsPayload() => <String, dynamic>{
       'is_master': true,
       'is_device_name': true,
       'editable': false,
-      'readonly_reason': '「我的iPod」是主播放列表（iPod 的名字就存在它的标题里），'
+      'readonly_reason':
+          '「我的iPod」是主播放列表（iPod 的名字就存在它的标题里），'
           '成员和名字都不由这里改。',
     },
     <String, dynamic>{
@@ -148,7 +149,10 @@ ApiClient fakeApi({
           path.endsWith('/tracks') &&
           request.method == 'GET') {
         final id = path.split('/')[4];
-        body = playlistTracksPayload(id, id == '222' ? <int>[1, 3] : <int>[0, 1, 2]);
+        body = playlistTracksPayload(
+          id,
+          id == '222' ? <int>[1, 3] : <int>[0, 1, 2],
+        );
       } else if (path.endsWith('/delete/preview')) {
         body = <String, dynamic>{
           'ok': true,
@@ -240,8 +244,7 @@ void main() {
       await tester.tap(find.textContaining('最近添加').first);
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('已选'), findsNothing,
-          reason: '切歌单后勾选必须清空');
+      expect(find.textContaining('已选'), findsNothing, reason: '切歌单后勾选必须清空');
     });
   });
 
@@ -263,10 +266,7 @@ void main() {
       expect(del.onPressed, isNull, reason: '智能歌单不该能删');
 
       // 原因写在 chips 的 tooltip 里（读得到，不是"点了没反应"）
-      expect(
-        find.byTooltip('「最近添加」是智能播放列表，成员是按规则算出来的，不能手动改。'),
-        findsOneWidget,
-      );
+      expect(find.byTooltip('「最近添加」是智能播放列表，成员是按规则算出来的，不能手动改。'), findsOneWidget);
     });
 
     testWidgets('★ 主列表也不能改名/删除', (tester) async {
@@ -330,8 +330,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final body = jsonDecode(sent.last) as Map<String, dynamic>;
-      expect(body['remove'], <String>[dbId(1)],
-          reason: '只该移出这一次真正勾上的那首');
+      expect(body['remove'], <String>[dbId(1)], reason: '只该移出这一次真正勾上的那首');
     });
   });
 
@@ -353,8 +352,11 @@ void main() {
 
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
-      expect(paths.where((p) => p.endsWith('/playlists/delete')), isEmpty,
-          reason: '取消之后也不能发');
+      expect(
+        paths.where((p) => p.endsWith('/playlists/delete')),
+        isEmpty,
+        reason: '取消之后也不能发',
+      );
     });
 
     testWidgets('★ 确认后带上预览令牌', (tester) async {
@@ -378,8 +380,7 @@ void main() {
       await pumpLibrary(
         tester,
         fakeApi(
-          statusFor: (uri) =>
-              uri.path.endsWith('/delete/preview') ? 409 : 200,
+          statusFor: (uri) => uri.path.endsWith('/delete/preview') ? 409 : 200,
           detailFor: (_) => '这是主播放列表——iPod 的名字就存在它的标题里，不能删。',
         ),
       );
@@ -410,8 +411,7 @@ void main() {
 
       // 选目标歌单：只列可编辑的
       expect(find.textContaining('把选中的 2 首加进'), findsOneWidget);
-      expect(find.text('最近添加'), findsNothing,
-          reason: '智能歌单不该出现在可选目标里');
+      expect(find.text('最近添加'), findsNothing, reason: '智能歌单不该出现在可选目标里');
 
       await tester.tap(find.text('通勤'));
       await tester.pumpAndSettle();

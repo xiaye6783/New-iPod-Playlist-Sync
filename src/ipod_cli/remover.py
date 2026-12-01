@@ -25,6 +25,7 @@ from .dbwrite import build_track_infos, write_library
 from .discovery import IpodDevice, human_size
 from .library import LibraryData, Track
 from .mediafile import collect_audio_files  # noqa: F401  (供 CLI 复用筛选路径)
+from .platform_guidance import restore_guidance
 
 ProgressCallback = Callable[[str], None]
 
@@ -122,7 +123,7 @@ def build_remove_plan(
             f"本工具不提供清空操作——删除是整库重写，写下去没法撤销，\n"
             f"误点的代价太大。想清空有更稳妥的路子：\n"
             f"\n"
-            f"  · 用 Finder / iTunes 的「恢复 iPod」\n"
+            f"  · {restore_guidance()}\n"
             f"  · 或在 iPod 上「设置 → 通用 → 还原 → 抹掉所有内容和设置」\n"
             f"\n"
             f"只是想换歌的话，留一首、把其余的删掉就行。"

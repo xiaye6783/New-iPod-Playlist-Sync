@@ -12,9 +12,11 @@ from pathlib import Path
 
 import mutagen
 from mutagen.flac import FLAC
-from mutagen.id3 import ID3
+from mutagen.id3 import ID3, USLT
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
+
+from .lyrics import normalize_lyrics
 
 # iPod Classic 原生支持的音频格式（其余需要转码）
 NATIVE_AUDIO_EXTENSIONS = {
@@ -84,6 +86,8 @@ class PcTrack:
     disc_number: int = 1
     total_discs: int = 1
     year: int = 0
+    release_date: str = ""
+    lyrics: str = ""
 
     duration_ms: int = 0
     bitrate: int = 0            # kbps
@@ -228,7 +232,8 @@ def _read_tags(track: PcTrack, audio, tags, extension: str) -> None:
         track.total_tracks = _as_int(get("trkn"))
         track.disc_number = _as_int(get("disk"), 1)
         track.total_discs = _as_int(get("disk"), 1)
-        track.year = _parse_year(get("\xa9day"))
+        track.release_date = _first(get("\xa9day"))
+        track.year = _parse_year(track.release_date)
         # trkn 是 [(num, total)] 这样的结构，上面 _as_int 拿的是第一个数
         raw_trkn = get("trkn")
         if isinstance(raw_trkn, list) and raw_trkn and isinstance(raw_trkn[0], tuple):
@@ -255,7 +260,9 @@ def _read_tags(track: PcTrack, audio, tags, extension: str) -> None:
         track.total_tracks = _as_int(get("tracktotal", "totaltracks"))
         track.disc_number = _as_int(get("discnumber"), 1)
         track.total_discs = _as_int(get("disctotal", "totaldiscs"), 1)
-        track.year = _parse_year(get("date", "year"))
+        track.release_date = _first(get("date", "year"))
+        track.year = _parse_year(track.release_date)
+        track.lyrics = _first(get("lyrics"))
         return
 
     if isinstance(audio, OggVorbis):
@@ -266,7 +273,9 @@ def _read_tags(track: PcTrack, audio, tags, extension: str) -> None:
         track.genre = _first(get("genre"))
         track.composer = _first(get("composer"))
         track.track_number = _as_int(get("tracknumber"))
-        track.year = _parse_year(get("date"))
+        track.release_date = _first(get("date"))
+        track.year = _parse_year(track.release_date)
+        track.lyrics = _first(get("lyrics"))
         return
 
     # 默认走 ID3（MP3/WAV/AIFF 等）
@@ -291,7 +300,14 @@ def _read_tags(track: PcTrack, audio, tags, extension: str) -> None:
         left, _, right = text.partition("/")
         track.disc_number = _as_int(left, 1)
         track.total_discs = _as_int(right, 1)
-    track.year = _parse_year(get("TDRC", "TYER", "date"))
+    track.release_date = _first(get("TDRC", "TYER", "date"))
+    track.year = _parse_year(track.release_date)
+    # ID3 keys include language and description, so a direct ``USLT`` lookup
+    # misses tags written by iTunes as ``USLT:eng:``.
+    uslt_frames = [frame for frame in tags.values() if isinstance(frame, USLT)]
+    uslt_frames.sort(key=lambda frame: (frame.lang != "eng", bool(frame.desc)))
+    raw_lyrics = _first(uslt_frames[0].text) if uslt_frames else _first(get("lyrics"))
+    track.lyrics = normalize_lyrics(raw_lyrics)
 
 
 def _has_embedded_artwork(audio, extension: str) -> bool:

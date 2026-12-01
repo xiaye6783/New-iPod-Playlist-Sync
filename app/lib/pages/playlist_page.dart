@@ -32,6 +32,8 @@ class PlaylistPage extends StatefulWidget {
 }
 
 class _PlaylistPageState extends State<PlaylistPage> {
+  MusicPlatform _platform = MusicPlatform.netease;
+  List<MusicPlatform>? _loggedInPlatforms;
   PlaylistList? _data;
   String? _error;
   bool _loading = false;
@@ -42,14 +44,53 @@ class _PlaylistPageState extends State<PlaylistPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_load()));
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_loadPlatforms()));
+  }
+
+  Future<void> _loadPlatforms() async {
+    if (!mounted) return;
+    try {
+      final status = await _api.platformLoginStatus();
+      final platforms = MusicPlatform.values
+          .where((platform) => status.isLoggedIn(platform.name))
+          .toList(growable: false);
+      // 旧版后端没有该接口时，测试夹具/旧发行版可能返回空 JSON。
+      // 只有“没有平台字段”才走兼容逻辑；真实后端会返回各平台明确状态。
+      final legacyFallback = status.loggedIn.isEmpty;
+      if (!mounted) return;
+      setState(() {
+        // 后端没有账号时保持当前值，便于显示登录引导；有账号时只显示已登录平台。
+        _loggedInPlatforms = legacyFallback
+            ? <MusicPlatform>[
+                MusicPlatform.netease,
+                MusicPlatform.qqmusic,
+              ]
+            : platforms;
+        if (_loggedInPlatforms!.isNotEmpty &&
+            !_loggedInPlatforms!.contains(_platform)) {
+          _platform = _loggedInPlatforms!.first;
+        }
+      });
+      if (_loggedInPlatforms!.isNotEmpty) {
+        await _load();
+      }
+    } catch (_) {
+      // 兼容旧后端和单元测试夹具；真实后端会始终提供这个接口。
+      if (mounted) {
+        setState(() => _loggedInPlatforms = <MusicPlatform>[
+          MusicPlatform.netease,
+          MusicPlatform.qqmusic,
+        ]);
+        await _load();
+      }
+    }
   }
 
   Future<void> _load({bool refresh = false}) async {
     if (!mounted) return;
     setState(() => _loading = true);
     try {
-      final page = await _api.playlists(refresh: refresh);
+      final page = await _api.playlists(refresh: refresh, platform: _platform);
       if (!mounted) return;
       setState(() {
         _data = page;
@@ -75,6 +116,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final scheme = Theme.of(context).colorScheme;
     final data = _data;
 
+    final platforms = _loggedInPlatforms;
     return Stack(
       children: <Widget>[
         Row(
@@ -83,8 +125,35 @@ class _PlaylistPageState extends State<PlaylistPage> {
               width: 300,
               child: Column(
                 children: <Widget>[
+                  if (platforms != null && platforms.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<MusicPlatform>(
+                          segments: platforms
+                              .map((platform) => ButtonSegment<MusicPlatform>(
+                                    value: platform,
+                                    label: Text(platform.label),
+                                  ))
+                              .toList(growable: false),
+                          selected: <MusicPlatform>{_platform},
+                          onSelectionChanged: _loading
+                              ? null
+                              : (selection) {
+                                  setState(() {
+                                    _platform = selection.first;
+                                    _data = null;
+                                    _selected = null;
+                                    _error = null;
+                                  });
+                                  unawaited(_load());
+                                },
+                        ),
+                      ),
+                    ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 14, 8, 8),
+                    padding: const EdgeInsets.fromLTRB(14, 6, 8, 8),
                     child: Row(
                       children: <Widget>[
                         const Text(
@@ -117,7 +186,18 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ),
                   ),
                   const Divider(height: 1),
-                  Expanded(child: _list()),
+                  Expanded(child: platforms == null
+                      ? const LoadingLine(text: '正在读取登录平台…')
+                      : platforms.isEmpty
+                          ? const Padding(
+                              padding: EdgeInsets.all(14),
+                              child: Notice(
+                                icon: Icons.account_circle_outlined,
+                                title: '还没有登录音乐平台',
+                                text: '请先到“账号”菜单登录网易云音乐或 QQ 音乐。',
+                              ),
+                            )
+                          : _list()),
                 ],
               ),
             ),
@@ -174,7 +254,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
         padding: EdgeInsets.all(14),
         child: Notice(
           icon: Icons.queue_music_outlined,
-          text: '这个账号下没有歌单。还没登录的话，先去设置页扫码登录。',
+          text: '这个账号下没有歌单。还没登录的话，先到“账号”菜单扫码登录。',
         ),
       );
     }
@@ -218,18 +298,25 @@ class _PlaylistPageState extends State<PlaylistPage> {
     }
     // key 跟歌单 ID 绑定：切歌单时重建，避免把上一个歌单的曲目先显示一帧
     return _PlaylistDetail(
-      key: ValueKey<int>(playlist.id),
+      key: ValueKey<String>('${_platform.name}:${playlist.id}'),
       playlist: playlist,
       api: _api,
+      platform: _platform,
     );
   }
 }
 
 class _PlaylistDetail extends StatefulWidget {
-  const _PlaylistDetail({super.key, required this.playlist, required this.api});
+  const _PlaylistDetail({
+    super.key,
+    required this.playlist,
+    required this.api,
+    required this.platform,
+  });
 
   final PlaylistSummary playlist;
   final ApiClient api;
+  final MusicPlatform platform;
 
   @override
   State<_PlaylistDetail> createState() => _PlaylistDetailState();
@@ -298,6 +385,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
         size: _pageSize,
         status: _filter.value,
         search: _search.text.trim(),
+        platform: widget.platform,
       );
       if (!mounted) return;
       setState(() {
@@ -345,6 +433,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
       final ids = await _api.playlistIds(
         widget.playlist.id,
         status: SongFilter.pending.value,
+        platform: widget.platform,
       );
       if (!mounted) return;
       setState(() => _selected.addAll(ids));
@@ -421,7 +510,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
     if (confirmed != true || !mounted) return;
 
     try {
-      await _api.removeCacheEntries(ids);
+      await _api.removeCacheEntries(ids, platform: widget.platform);
       _toast('已加入队列：删除本地 ${ids.length} 首');
       _clearSelection();
     } catch (e) {
@@ -454,6 +543,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
         widget.playlist.id,
         push: push,
         songIds: ids,
+        platform: widget.platform,
       );
     } catch (e) {
       _toast(e.toString(), error: true);
@@ -504,8 +594,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
               // 看到 0 以为没东西可同步，根本不会点，同步作业也就从来没提交过。
               // 实测就是这么卡住的（作业历史里那次 plan 后面空无一物）。
               _kv(push ? '要同步' : '要下载', '${plan.toDownload} 首'),
-              if (plan.needsFetch > 0)
-                _kv('其中需要先下载', '${plan.needsFetch} 首'),
+              if (plan.needsFetch > 0) _kv('其中需要先下载', '${plan.needsFetch} 首'),
               if (plan.toDownload > plan.needsFetch)
                 _kv('本地已有（不用再下）', '${plan.toDownload - plan.needsFetch} 首'),
               if (plan.alreadyReady > 0)
@@ -569,7 +658,12 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
     // "BuildContext across async gaps"
     final appState = context.read<AppState>();
     try {
-      await _api.downloadPlaylist(widget.playlist.id, push: push, songIds: ids);
+      await _api.downloadPlaylist(
+        widget.playlist.id,
+        push: push,
+        songIds: ids,
+        platform: widget.platform,
+      );
       _toast('已加入队列：${push ? '同步' : '下载'} $scopeText');
       await appState.refreshNow();
       // 下完之后状态会变（未下载 → 已下载）。以前是拍脑袋等 5 秒再刷，

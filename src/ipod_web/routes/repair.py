@@ -82,7 +82,7 @@ def _read_device(ctx: WebContext, handle, *, action: str):
     except LibraryError as exc:
         raise RuntimeError(
             f"读不出 iPod 的数据库，没法比对当前状态（{type(exc).__name__}）。\n"
-            f"  这通常意味着数据库文件损坏。先在电脑上用 iTunes / Finder 看一眼\n"
+            f"  这通常意味着数据库文件损坏。先在电脑上用设备管理工具看一眼\n"
             f"  这个 iPod 是否正常，必要时用备份恢复 iPod_Control 目录，再回来重试。"
         ) from exc
     except OSError as exc:

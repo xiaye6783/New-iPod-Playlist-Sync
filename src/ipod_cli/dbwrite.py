@@ -119,6 +119,9 @@ def write_library(
         pc_file_paths=pc_file_paths,
         capabilities=None,
         backup=True,
+        # The writer emits milestones while rebuilding/signing. Forward them
+        # to the job queue so the UI keeps moving and cancellation is checked.
+        progress_callback=progress,
         **playlist_args,
     )
 

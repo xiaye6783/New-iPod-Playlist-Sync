@@ -15,13 +15,12 @@
 from __future__ import annotations
 
 import random
-import shutil
 import string
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from iopenpod.device import capabilities_for_family_gen, flush_filesystem
+from iopenpod.device import capabilities_for_family_gen, copy_file_low_load, flush_filesystem
 from iopenpod.itunesdb_writer import TrackInfo
 from iopenpod.itunesdb_writer.mhit_writer import generate_db_track_id
 from iopenpod.sync import ipod_filetype_for_extension
@@ -304,6 +303,7 @@ def execute_import(
     extra_playlists: list | None = None,
     on_item: Callable[[int, int], None] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    cancel_check: Callable[[], None] | None = None,
 ) -> ImportResult:
     """执行导入：拷文件 → 重写并签名数据库 → 读回校验。
 
@@ -351,6 +351,8 @@ def execute_import(
         progress("这些文件没有封面，跳过封面写入。")
 
     for index, item in enumerate(plan.to_add, start=1):
+        if cancel_check is not None:
+            cancel_check()
         name = item.pc.display_name
         if progress is not None:
             # ★ 这个循环同时含**转码**（无损档 FLAC→ALAC，一首 2-3 秒）和拷贝，
@@ -367,7 +369,7 @@ def execute_import(
                 produced = transcode(item.pc, item.dest_path)
                 source = produced
             else:
-                shutil.copy2(source, item.dest_path)
+                copy_file_low_load(source, item.dest_path, cancel_check=cancel_check)
 
             item.pc.size = item.dest_path.stat().st_size
             result.bytes_copied += item.pc.size
@@ -548,6 +550,8 @@ def _pc_to_track_info(item: PlannedTrack) -> TrackInfo:
         total_tracks=pc.total_tracks,
         disc_number=pc.disc_number,
         total_discs=pc.total_discs,
+        lyrics=pc.lyrics or None,
+        has_lyrics=bool(pc.lyrics),
         db_track_id=item.db_track_id,
         media_type=1,          # MEDIA_TYPE_AUDIO
     )

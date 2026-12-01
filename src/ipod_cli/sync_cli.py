@@ -639,7 +639,7 @@ def build_parser() -> argparse.ArgumentParser:
                               help="不再确认")
         if name == "push":
             node.add_argument("--ipod", default=None, metavar="路径",
-                              help="iPod 盘符/挂载点（默认自动找）")
+                              help="iPod 设备根目录或挂载点（默认自动查找）")
             node.add_argument("--no-playlist", dest="make_playlist",
                               action="store_false",
                               help="只放歌，不在 iPod 上建播放列表")

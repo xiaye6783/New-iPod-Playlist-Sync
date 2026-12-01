@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,11 +24,17 @@ from ipod_web import paths
 from ipod_web.context import WebContext
 from ipod_web.routes import (
     account,
+    conversions,
     debug,
+    device_content,
     ipod_playlists,
     jobs,
     library,
+    photos,
+    platforms,
     playlists,
+    qqmusic_account,
+    qqmusic_playlists,
     repair,
     settings,
     status,
@@ -37,7 +44,7 @@ from ipod_web.routes import (
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 
 log = logging.getLogger("ipod_web")
 
@@ -48,6 +55,7 @@ def create_app(ctx: WebContext | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        context.start_device_scanner()
         yield
         # 退出时把作业队列收干净（正在跑的作业会被请求取消）
         context.shutdown()
@@ -82,7 +90,13 @@ def create_app(ctx: WebContext | None = None) -> FastAPI:
     app.include_router(account.router)
     app.include_router(settings.router)
     app.include_router(playlists.router)
+    app.include_router(platforms.router)
+    app.include_router(qqmusic_account.router)
+    app.include_router(qqmusic_playlists.router)
     app.include_router(library.router)
+    app.include_router(photos.router)
+    app.include_router(device_content.router)
+    app.include_router(conversions.router)
     # iPod 上的歌单管理（跟 playlists.router 是两回事：那个是网易云在线歌单）
     app.include_router(ipod_playlists.router)
     app.include_router(repair.router)
@@ -112,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT,
                         help=f"监听端口（默认 {DEFAULT_PORT}）")
     parser.add_argument("--ipod", default=None, metavar="路径",
-                        help="iPod 盘符/挂载点（默认自动检测）")
+                        help="iPod 挂载点（默认自动检测）")
     parser.add_argument("--base-url", default=None, metavar="地址",
                         help="网易云 API 服务地址（默认 localhost:4000）")
     parser.add_argument("--cache-dir", default=None, metavar="目录",
@@ -205,11 +219,14 @@ def build_context(
         db = db or str(want_db)
         cache_dir = cache_dir or str(want_cache)
 
+    qq_root = (data_dir / ".qqmusic") if data_dir is not None else Path(".qqmusic")
     return WebContext(
         store=StateStore(db) if db else StateStore(),
         base_url=base_url or DEFAULT_BASE_URL,
         ipod_path=ipod,
         cache_dir=cache_dir,
+        qq_store=StateStore(qq_root / "qqmusic.db"),
+        qq_cache_dir=qq_root / "cache",
     )
 
 
@@ -255,8 +272,9 @@ def serve(
     # 拉起失败也不报错——界面会显示「网易云服务不可用」，那才是正确的可见状态。
     from ipod_cli.ncm import server as ncm_server
 
-    ncm_server.ensure_async(ctx.base_url, None)
-
+    bundle_dir = (os.environ.get("IPOD_MANAGER_BUNDLE_DIR") or "").strip()
+    bundle_path = Path(bundle_dir) if bundle_dir else None
+    ncm_server.ensure_async(ctx.base_url, bundle_path)
     import uvicorn
 
     uvicorn.run(

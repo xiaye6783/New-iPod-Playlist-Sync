@@ -15,16 +15,32 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from iopenpod.artworkdb_writer.art_extractor import extract_art
+from ipod_cli.dbwrite import build_track_infos, write_library
 from ipod_cli.discovery import DeviceNotFoundError, human_size
 from ipod_cli.importer import build_import_plan, execute_import
+from ipod_cli.lyrics import normalize_lyrics
+from ipod_cli.media_tags import (
+    normalize_release_date,
+    read_embedded_lyrics,
+    read_lyrics_file,
+    restore_media_tags,
+    snapshot_media_tags,
+    write_media_tags,
+)
+from ipod_cli.mediafile import UnreadableMediaError, read_pc_track
 from ipod_cli.remover import RemoveError, build_remove_plan, execute_remove
 from ipod_web.context import WebContext
 from ipod_web.deps import get_ctx
@@ -49,6 +65,7 @@ SORTS = {
 
 class PathsRequest(BaseModel):
     paths: list[str] = Field(default_factory=list)
+    conflict_policy: str = Field(default="skip", pattern="^(skip|replace)$")
 
 
 class IdsRequest(BaseModel):
@@ -60,9 +77,26 @@ class IdsRequest(BaseModel):
     preview_id: str = ""
 
 
+class TrackEditRequest(BaseModel):
+    db_id: str
+    title: str = ""
+    artist: str = ""
+    album: str = ""
+    year: int = Field(default=0, ge=0, le=9999)
+    release_date: str = ""
+    lyrics: str = ""
+    cover_path: str = ""
+
+
 #: 预览令牌有效期（秒）。过期就得重新预览——用户盯着预览看了 10 分钟
 #: 才点确认的话，设备状态多半已经变了，重新看一眼更安全。
 PREVIEW_TTL = 600.0
+
+# SHA-256 检查不能每次预览都重新扫一遍机械盘。文件大小和修改时间变化时
+# 才重新计算；缓存只存在当前后端进程，设备重新连接或重启服务后会自然失效。
+_hash_cache: dict[tuple[str, int, int], str] = {}
+_hash_cache_lock = threading.Lock()
+_HASH_CACHE_LIMIT = 4096
 
 
 class PreviewStore:
@@ -125,17 +159,20 @@ def _ms_text(ms: int) -> str:
     return f"{total // 60}:{total % 60:02d}"
 
 
-def track_row(track, index: int) -> dict[str, Any]:
+def track_row(track, index: int, device_root: Path | None = None) -> dict[str, Any]:
     """曲目行的统一形状。
 
     歌单曲目接口也用它——两边形状一致，界面就不用写第二套渲染。
     """
-    return {
+    row = {
         "index": index,
         "db_id": str(track.db_track_id),
         "title": track.title or "（无标题）",
         "artist": track.artist,
         "album": track.album,
+        "year": track.year,
+        "release_date": str(getattr(track, "release_date", "") or (str(track.year) if track.year else "")),
+        "lyrics": track.lyrics,
         "size": track.size,
         "size_text": human_size(track.size) if track.size else "0 B",
         "length_ms": track.length,
@@ -143,6 +180,44 @@ def track_row(track, index: int) -> dict[str, Any]:
         "bitrate": track.bitrate,
         "play_count": track.play_count,
     }
+    if device_root is not None and track.location:
+        relative = track.location.strip(":").replace(":", "/")
+        candidate = (device_root / relative).resolve()
+        root = device_root.resolve()
+        if root in candidate.parents and candidate.is_file():
+            row["path"] = str(candidate)
+    return row
+
+
+@router.get("/lyrics")
+def read_lyrics(path: str) -> dict[str, str]:
+    source = Path(path).expanduser()
+    if source.suffix.lower() != ".lrc" or not source.is_file():
+        raise HTTPException(status_code=400, detail="请选择存在的 .lrc 歌词文件。")
+    try:
+        return {"lyrics": read_lyrics_file(source)}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/track/{db_id}/artwork")
+def track_artwork(db_id: str, ctx: WebContext = Depends(get_ctx)) -> Response:
+    try:
+        library = ctx.library()
+        device_root = Path(ctx.device().root).resolve()
+    except DeviceNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    target = next((t for t in library.tracks if str(t.db_track_id) == db_id), None)
+    if target is None or not target.location:
+        raise HTTPException(status_code=404, detail="找不到曲目。")
+    candidate = (device_root / target.location.strip(":").replace(":", "/")).resolve()
+    if device_root not in candidate.parents or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="找不到曲目文件。")
+    data = extract_art(str(candidate))
+    if not data:
+        raise HTTPException(status_code=404, detail="这首歌曲没有封面。")
+    mime = "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"
+    return Response(content=data, media_type=mime)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -212,8 +287,100 @@ def list_tracks(
         "total_text": human_size(filtered_bytes) if filtered_bytes else "0 B",
         "ipod_name": library.ipod_name,
         "sorts": [{"value": k, "label": v} for k, v in SORTS.items()],
-        "tracks": [track_row(t, i) for i, t in window],
+        "tracks": [track_row(t, i, Path(ctx.device().root)) for i, t in window],
     }
+
+
+@router.put("/track")
+def edit_track(payload: TrackEditRequest, ctx: WebContext = Depends(get_ctx)) -> dict[str, Any]:
+    """编辑单首曲目的 iTunesDB 元数据，写入仍通过全局作业队列串行完成。"""
+    if not payload.db_id.strip():
+        raise HTTPException(status_code=400, detail="缺少曲目 ID。")
+    cover = Path(payload.cover_path).expanduser() if payload.cover_path.strip() else None
+    if cover is not None and (not cover.is_file() or cover.suffix.lower() not in {".jpg", ".jpeg", ".png"}):
+        raise HTTPException(status_code=400, detail="封面必须是存在的 JPG 或 PNG 文件。")
+    try:
+        release_date = normalize_release_date(payload.release_date or (str(payload.year) if payload.year else ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def run(handle):
+        device = ctx.device()
+        library = ctx.library(force=True)
+        track_dicts = [dict(data) for data in library.track_dicts]
+        target = None
+        media_path = None
+        original_tags = None
+        for data in track_dicts:
+            if str(data.get("db_track_id", "")) == payload.db_id:
+                target = data
+                break
+        if target is None:
+            raise RuntimeError("找不到这首 iPod 曲目，可能设备内容已变化。")
+        location = str(target.get("Location") or "")
+        if location:
+            media_path = (Path(device.root) / location.strip(":").replace(":", "/")).resolve()
+            if device.root.resolve() not in media_path.parents or not media_path.is_file():
+                raise RuntimeError("找不到 iPod 上的歌曲文件，已取消写入。")
+            original_tags = snapshot_media_tags(media_path)
+        try:
+            if media_path is not None:
+                write_media_tags(
+                    media_path,
+                    title=payload.title.strip(),
+                    artist=payload.artist.strip(),
+                    album=payload.album.strip(),
+                    release_date=release_date,
+                    lyrics=payload.lyrics,
+                    cover_path=cover,
+                )
+                if read_embedded_lyrics(media_path) != normalize_lyrics(payload.lyrics):
+                    raise RuntimeError("歌词写入后校验不一致，已取消保存。")
+            target["Title"] = payload.title.strip()
+            target["Artist"] = payload.artist.strip()
+            target["Album"] = payload.album.strip()
+            target["year"] = payload.year
+            target["Lyrics"] = payload.lyrics
+            target["lyrics_flag"] = 1 if payload.lyrics else 0
+            infos, skipped = build_track_infos(track_dicts, progress=handle.log)
+            if skipped or not infos:
+                raise RuntimeError("曲目元数据无法安全转换，已取消写入。")
+            artwork = {int(payload.db_id): str(cover)} if cover is not None else None
+            result = write_library(device, library, infos, progress=handle.log, pc_file_paths=artwork)
+        except BaseException:
+            if media_path is not None and original_tags is not None:
+                restore_media_tags(media_path, original_tags)
+            raise
+        if location:
+            # 整库写入和刷盘在 Windows/FAT 设备上可能让之前打开过的媒体标签
+            # 回落到旧缓存内容。数据库提交后再落一次标签，并做最终读回，
+            # 保证界面报“已保存”时文件与 iTunesDB 是同一份元数据。
+            try:
+                write_media_tags(
+                    media_path,
+                    title=payload.title.strip(),
+                    artist=payload.artist.strip(),
+                    album=payload.album.strip(),
+                    release_date=release_date,
+                    lyrics=payload.lyrics,
+                    cover_path=cover,
+                )
+                if read_embedded_lyrics(media_path) != normalize_lyrics(payload.lyrics):
+                    raise RuntimeError("整库写入后歌词读回不一致，保存未完整完成。")
+            except BaseException as exc:
+                # iTunesDB 已经提交，回滚文件标签反而会制造数据库与歌曲不一致。
+                # 保留第一次成功写入的新标签，并明确报告最终校验未完成。
+                raise RuntimeError(
+                    "iTunesDB 已保存，但歌曲标签最终校验失败；请刷新后重试编辑。"
+                ) from exc
+        ctx.invalidate_library()
+        # Keep the status bar on the last verified snapshot instead of briefly
+        # falling back to "0 tracks" while the next page refresh is loading.
+        ctx.library(force=True)
+        return {"message": "歌曲信息已保存", "track_count": result.track_count}
+
+    job = ctx.jobs.submit("edit_track", f"编辑歌曲「{payload.title.strip() or '未命名'}」", run)
+    return {"ok": True, "job_id": job.id, "message": "已加入队列：编辑歌曲"}
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -253,6 +420,73 @@ def _classify(plan) -> dict[str, Any]:
     }
 
 
+def _sha256(path: Path) -> str:
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    with _hash_cache_lock:
+        cached = _hash_cache.get(key)
+    if cached is not None:
+        return cached
+    digest = hashlib.sha256()
+    with path.open("rb", buffering=256 * 1024) as stream:
+        # 避免大文件哈希把 iPod 机械盘的其他工作全部挤出系统缓存。
+        advice = getattr(os, "POSIX_FADV_NOREUSE", None)
+        if advice is not None and hasattr(os, "posix_fadvise"):
+            try:
+                os.posix_fadvise(stream.fileno(), 0, 0, advice)
+            except OSError:
+                pass
+        for chunk in iter(lambda: stream.read(256 * 1024), b""):
+            digest.update(chunk)
+    result = digest.hexdigest()
+    with _hash_cache_lock:
+        if len(_hash_cache) >= _HASH_CACHE_LIMIT:
+            _hash_cache.pop(next(iter(_hash_cache)))
+        _hash_cache[key] = result
+    return result
+
+
+def _music_conflicts(device, library, files: list[Path]) -> list[dict[str, Any]]:
+    """Find content duplicates first, then title/filename collisions."""
+    rows = []
+    by_name: dict[str, Any] = {}
+    by_size: dict[int, list[dict[str, Any]]] = {}
+    root = Path(device.root).resolve()
+    for track in library.tracks:
+        if not track.location:
+            continue
+        path = (root / track.location.strip(":").replace(":", "/")).resolve()
+        if root not in path.parents or not path.is_file():
+            continue
+        item = {"title": track.title or "（无标题）", "location": track.location,
+                "name": path.name, "size": path.stat().st_size, "path": str(path),
+                "db_id": str(track.db_track_id)}
+        by_name[path.name.casefold()] = item
+        by_name[(track.title or "").casefold()] = item
+        by_size.setdefault(item["size"], []).append(item)
+    for source in files:
+        digest = _sha256(source)
+        title = source.stem
+        try:
+            title = read_pc_track(source).title or title
+        except (OSError, UnreadableMediaError):
+            pass
+        current = by_name.get(source.name.casefold()) or by_name.get(title.casefold())
+        if current is None:
+            for candidate in by_size.get(source.stat().st_size, []):
+                candidate["sha256"] = candidate.get("sha256") or _sha256(Path(candidate["path"]))
+                if candidate["sha256"] == digest:
+                    current = candidate
+                    break
+        if current:
+            if "sha256" not in current:
+                current["sha256"] = _sha256(Path(current["path"]))
+            rows.append({"path": str(source), "name": source.name, "existing": current["name"],
+                         "db_id": current["db_id"], "same_content": current["sha256"] == digest,
+                         "reason": "内容相同" if current["sha256"] == digest else "歌名或文件名相同"})
+    return rows
+
+
 def _build_import(ctx: WebContext, paths: list[str], on_item=None):
     if not paths:
         raise HTTPException(status_code=400, detail="没有选择任何文件")
@@ -266,7 +500,8 @@ def _build_import(ctx: WebContext, paths: list[str], on_item=None):
         )
 
     device = ctx.device()
-    library = ctx.library(force=True)
+    # 读库本身是一次小的顺序读取；避免无条件丢弃刚刚解析过的快照。
+    library = ctx.library()
     return device, library, build_import_plan(device, library, files, on_item=on_item)
 
 
@@ -280,7 +515,9 @@ def import_preview(
     except DeviceNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    return {"ok": True, **_classify(plan)}
+    result = {"ok": True, **_classify(plan)}
+    result["conflicts"] = _music_conflicts(_device, _library, [Path(p) for p in payload.paths])
+    return result
 
 
 @router.post("/import")
@@ -291,15 +528,27 @@ def do_import(
     job = ctx.jobs.submit(
         "import",
         f"导入 {len(payload.paths)} 个文件",
-        lambda handle: _run_import(ctx, handle, payload.paths),
+        lambda handle: _run_import(ctx, handle, payload.paths, payload.conflict_policy),
     )
     return {"ok": True, "job_id": job.id, "message": "已加入队列：导入音乐"}
 
 
-def _run_import(ctx: WebContext, handle, paths: list[str]) -> dict[str, Any]:
+def _run_import(ctx: WebContext, handle, paths: list[str], conflict_policy: str = "skip") -> dict[str, Any]:
     handle.log(f"准备导入 {len(paths)} 个文件…")
     handle.stage("读取本地文件", len(paths))
     _device, _library, plan = _build_import(ctx, paths, on_item=handle.on_item)
+    conflicts = _music_conflicts(_device, _library, [Path(p) for p in paths])
+    if conflict_policy == "replace" and conflicts:
+        ids = [item["db_id"] for item in conflicts]
+        old_library, old_tracks, _ = _resolve_ids(ctx, ids)
+        remove_plan = build_remove_plan(library=old_library, device=_device, tracks=old_tracks)
+        handle.stage("替换冲突歌曲", remove_plan.count)
+        remove_result = execute_remove(remove_plan, progress=handle.progress)
+        handle.log(f"已替换旧歌曲：删除 {remove_result.files_deleted} 个文件")
+        _device, _library, plan = _build_import(ctx, paths, on_item=handle.on_item)
+    elif conflict_policy != "replace" and conflicts:
+        conflict_paths = {item["path"] for item in conflicts}
+        plan.items = [item for item in plan.items if str(item.pc.source_path) not in conflict_paths]
 
     handle.stage("写入 iPod", len(plan.to_add))
     handle.log(
@@ -321,6 +570,7 @@ def _run_import(ctx: WebContext, handle, paths: list[str]) -> dict[str, Any]:
         progress=handle.progress,
         on_item=handle.on_item,
         on_stage=handle.stage,
+        cancel_check=handle.check_cancelled,
     )
     ctx.invalidate_library()
 

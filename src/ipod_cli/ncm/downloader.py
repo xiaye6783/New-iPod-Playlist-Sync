@@ -241,7 +241,8 @@ def download_song(
             f"      （通常是会员到期、或这首歌需要单独购买）"
         )
     if not url.available:
-        raise DownloadError(f"拿不到下载链接（可能无版权）：{song.label}")
+        reason = url.unavailable_reason or "拿不到下载链接（可能无版权）"
+        raise DownloadError(f"{reason}：{song.label}")
 
     # 按**实际拿到的**档位定扩展名，不按请求的档位
     ext = expected_extension(url.level)

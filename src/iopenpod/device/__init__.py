@@ -48,6 +48,7 @@ from .checksum import (
 
 # ── durability (FAT32-safe writes) ───────────────────────────────────
 from .durability import (
+    copy_file_low_load,
     durable_publish_new,
     durable_replace,
     durable_unlink,

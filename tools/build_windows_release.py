@@ -34,9 +34,9 @@ MSYS 风格的 `/c/...` 交给 Windows 原生的 pip，会被当成 `C:\\c\\...`
 
 ## 用法
 
-    uv run python tools/build_windows_release.py
-    uv run python tools/build_windows_release.py --debug     # 出 debug 包
-    uv run python tools/build_windows_release.py --no-clean  # 跳过 clean（快，但有风险）
+    uv run python tools/build_windows_release.py --arch x64
+    # Windows 11 ARM64 当前请构建 x64 包，由系统仿真运行。
+    uv run python tools/build_windows_release.py --debug --arch x64
 """
 
 from __future__ import annotations
@@ -124,6 +124,12 @@ def _flutter(args: list[str], env: dict[str, str],
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="构建嵌入了 Python 的 Windows 发行版")
+    ap.add_argument(
+        "--arch",
+        choices=("x64", "arm64", "x86"),
+        default="x64",
+        help="目标架构；x86 已明确拒绝，因为 Flutter Windows/嵌入依赖没有可靠的 32 位发行链",
+    )
     ap.add_argument("--debug", action="store_true", help="出 debug 包（默认 release）")
     ap.add_argument(
         "--no-clean",
@@ -132,8 +138,24 @@ def main() -> int:
     )
     args = ap.parse_args()
 
+    if args.arch == "x86":
+        raise SystemExit(
+            "不支持 Windows x86：当前 Flutter Windows 桌面目标和嵌入式 Python/插件链"
+            "没有可验证的 32 位发行版。请使用 x64。"
+        )
+
+    if args.arch == "arm64":
+        raise SystemExit(
+            "暂不支持原生 Windows ARM64：serious_python_windows 4.7.2 的 Windows "
+            "Python 运行时和 dart_bridge 仅发布了 x86_64 构件。请构建 x64 包；"
+            "Windows 11 ARM64 可通过系统的 x64 仿真运行它。"
+        )
+
     started = time.time()
     env = _child_env()
+    # Flutter 3.50 移除了 `flutter build windows --target-platform`。Windows
+    # 目标现在跟宿主 Dart SDK 的架构走；官方 bootstrap 用这个变量选择对应 SDK。
+    env["FLUTTER_HOST_ARCH"] = args.arch
 
     print("══ ① 准备 Flutter 侧 ══")
     # 上一次跑起来的应用会锁住 build/ 里的文件，让 clean 删不干净
@@ -181,13 +203,23 @@ def main() -> int:
     print("══ ⑤ 打包 node 运行时 + 网易云 API ══")
     # 自制的话这一步会下载 node（首次约 77 MB，之后走缓存）。放这里是因为它
     # 跟 flutter 无关，且失败要**早失败**——别等到构建完 90 秒才发现缺东西。
-    _run([sys.executable, str(ROOT / "tools" / "bundle_node_api.py")], env=env)
+    _run(
+        [sys.executable, str(ROOT / "tools" / "bundle_node_api.py"), "--arch", args.arch],
+        env=env,
+    )
 
     print("══ ⑥ 构建（原生阶段会把 site-packages 和 app 拷进 bundle）══")
-    _flutter(["build", "windows", "--debug" if args.debug else "--release"], env)
+    _flutter(
+        [
+            "build",
+            "windows",
+            "--debug" if args.debug else "--release",
+        ],
+        env,
+    )
 
     mode = "Debug" if args.debug else "Release"
-    out = APP / "build" / "windows" / "x64" / "runner" / mode
+    out = APP / "build" / "windows" / args.arch / "runner" / mode
 
     print("══ ⑦ 把 node_api/ 放到 exe 同级 ══")
     # ★ 这一步**必须自己拷**：serious_python 的原生构建只会拷它自己的东西，

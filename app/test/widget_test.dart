@@ -90,6 +90,11 @@ void main() {
       });
       expect(ipod.summary, '我的iPod · 3 首 · 剩余 79.6 GB');
 
+      final detecting = IpodStatus.fromJson(<String, dynamic>{
+        'detecting': true,
+      });
+      expect(detecting.summary, '正在检测…');
+
       final offline = IpodStatus.fromJson(<String, dynamic>{
         'connected': false,
       });

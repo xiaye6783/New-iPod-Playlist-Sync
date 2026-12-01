@@ -67,6 +67,7 @@ from iopenpod.itunesdb_shared.mhod_defs import (
     SEAN_ATOM,
     write_mhod_header,
 )
+from ipod_cli.lyrics import lyrics_for_ipod
 
 _U16_MAX = 0xFFFF
 _U32_MAX = 0xFFFFFFFF
@@ -571,7 +572,11 @@ def write_track_mhods(
     if eq_setting:
         _append_chunk(chunks, write_mhod_string(MHOD_TYPE_EQ_SETTING, eq_setting))
     if lyrics:
-        _append_chunk(chunks, write_mhod_string(MHOD_TYPE_LYRICS, lyrics))
+        # The database payload is intentionally plain text.  Keep the
+        # original LRC in the media tag, but feed iPod firmware text it can
+        # render in the Lyrics screen.
+        ipod_lyrics = lyrics_for_ipod(lyrics)
+        _append_chunk(chunks, write_mhod_string(MHOD_TYPE_LYRICS, ipod_lyrics))
 
     # Chapter data (type 17, big-endian atom tree)
     if chapter_data and chapter_data.get("chapters"):

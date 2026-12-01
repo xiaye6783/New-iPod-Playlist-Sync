@@ -140,6 +140,104 @@ class TestTrackList:
         assert "路径不存在" in resp.json()["detail"] or "iPod" in resp.json()["detail"]
 
 
+class TestEditTrack:
+    @ffmpeg_required
+    def test_edit_persists_database_and_embedded_metadata(
+        self, ipod_ctx, ipod_client, music_dir
+    ) -> None:
+        from pathlib import Path
+
+        from ipod_cli.lyrics import normalize_lyrics
+        from ipod_cli.media_tags import read_embedded_lyrics
+
+        library = import_tracks(ipod_ctx, music_dir, 2)
+        target = library.tracks[0]
+        db_id = str(target.db_track_id)
+
+        response = ipod_client.put(
+            "/api/library/track",
+            json={
+                "db_id": db_id,
+                "title": "修改后的标题",
+                "artist": "修改后的艺人",
+                "album": "修改后的专辑",
+                "year": 2026,
+                "release_date": "2026-12-02",
+                "lyrics": "第一行\r\n第二行",
+                "cover_path": "",
+            },
+        )
+        assert response.status_code == 200
+        job_id = response.json()["job_id"]
+        assert ipod_ctx.jobs.wait_idle(60)
+
+        detail = ipod_client.get(f"/api/jobs/{job_id}").json()
+        assert detail["state"] == "done", detail.get("error")
+
+        updated = next(
+            track
+            for track in ipod_ctx.library(force=True).tracks
+            if str(track.db_track_id) == db_id
+        )
+        assert updated.title == "修改后的标题"
+        assert updated.artist == "修改后的艺人"
+        assert updated.album == "修改后的专辑"
+        assert updated.year == 2026
+
+        media = Path(ipod_ctx.device().root) / updated.location.strip(":").replace(":", "/")
+        assert read_embedded_lyrics(media) == normalize_lyrics("第一行\n第二行"), (
+            f"原位置={target.location}，新位置={updated.location}，文件={media}"
+        )
+
+    @ffmpeg_required
+    def test_edit_restores_media_tags_when_database_write_fails(
+        self, ipod_ctx, ipod_client, music_dir, monkeypatch
+    ) -> None:
+        from pathlib import Path
+
+        from mutagen.id3 import ID3
+
+        import ipod_web.routes.library as library_routes
+
+        library = import_tracks(ipod_ctx, music_dir, 1)
+        target = library.tracks[0]
+        db_id = str(target.db_track_id)
+        media = Path(ipod_ctx.device().root) / target.location.strip(":").replace(":", "/")
+        original_title = str(ID3(str(media)).get("TIT2"))
+
+        def fail_write(*args, **kwargs):
+            raise RuntimeError("模拟 iTunesDB 写入失败")
+
+        monkeypatch.setattr(library_routes, "write_library", fail_write)
+        response = ipod_client.put(
+            "/api/library/track",
+            json={
+                "db_id": db_id,
+                "title": "不应残留的标题",
+                "artist": "不应残留的艺人",
+                "album": "不应残留的专辑",
+                "year": 2026,
+                "release_date": "2026-12-02",
+                "lyrics": "不应残留的歌词",
+                "cover_path": "",
+            },
+        )
+        assert response.status_code == 200
+        job_id = response.json()["job_id"]
+        assert ipod_ctx.jobs.wait_idle(60)
+
+        detail = ipod_client.get(f"/api/jobs/{job_id}").json()
+        assert detail["state"] == "failed"
+        assert "模拟 iTunesDB 写入失败" in detail["error"]
+        assert str(ID3(str(media)).get("TIT2")) == original_title
+        unchanged = next(
+            track
+            for track in ipod_ctx.library(force=True).tracks
+            if str(track.db_track_id) == db_id
+        )
+        assert unchanged.title == target.title
+
+
 class TestImportPreview:
     def test_no_paths_is_rejected(self, ipod_ctx, ipod_client) -> None:
         resp = ipod_client.post("/api/library/import/preview", json={"paths": []})

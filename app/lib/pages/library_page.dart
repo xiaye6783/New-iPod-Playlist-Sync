@@ -17,6 +17,7 @@ library;
 
 import 'dart:async';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -24,12 +25,14 @@ import 'package:provider/provider.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../services/file_picker.dart';
+import '../services/media_playback.dart';
 import '../state/app_state.dart';
 import '../format.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/repair_dialog.dart';
+import '../widgets/track_metadata_dialog.dart';
 
 class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
@@ -45,6 +48,7 @@ class _LibraryPageState extends State<LibraryPage> {
   TrackPage? _page;
   String? _error;
   bool _loading = false;
+  Future<void>? _loadInFlight;
   String _sort = 'title';
   int _currentPage = 1;
   static const int _pageSize = 100;
@@ -73,6 +77,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   /// 修复对话框是否开着。开着时不响应全局刷新信号（见 [_onJobFinished]）。
   bool _repairing = false;
+
   /// 对话框开着期间错过的刷新信号。关掉后补一次（见 [_repair]）。
   bool _missedRefresh = false;
 
@@ -117,7 +122,17 @@ class _LibraryPageState extends State<LibraryPage> {
     if (_playlistMode) unawaited(_loadPlaylists());
   }
 
-  Future<void> _load({int? page}) async {
+  Future<void> _load({int? page}) {
+    final active = _loadInFlight;
+    if (active != null) return active;
+    final future = _loadInternal(page: page);
+    _loadInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_loadInFlight, future)) _loadInFlight = null;
+    });
+  }
+
+  Future<void> _loadInternal({int? page}) async {
     if (!mounted) return;
     setState(() {
       _loading = true;
@@ -252,10 +267,10 @@ class _LibraryPageState extends State<LibraryPage> {
 
   // ── 导入 ──────────────────────────────────────────────────────────
 
-  Future<void> _import() async {
+  Future<void> _import([List<String>? droppedPaths]) async {
     List<String> paths;
     try {
-      paths = await _picker.pickAudioFiles();
+      paths = droppedPaths ?? await _picker.pickAudioFiles();
     } catch (e) {
       _toast(e.toString(), error: true);
       return;
@@ -273,6 +288,8 @@ class _LibraryPageState extends State<LibraryPage> {
     }
     if (!mounted) return;
 
+    final conflictCount = preview.conflicts.length;
+    var conflictPolicy = 'skip';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -304,6 +321,34 @@ class _LibraryPageState extends State<LibraryPage> {
                   color: StatusColors.error,
                 ),
                 const SizedBox(height: 10),
+              ],
+              if (conflictCount > 0) ...<Widget>[
+                Notice(
+                  icon: Icons.warning_amber_outlined,
+                  title: '发现 $conflictCount 个冲突文件',
+                  text: '已按 SHA-256 内容哈希优先检查，并以歌名或文件名作为补充检查。内容相同或名称相同的歌曲需要选择处理方式。',
+                  color: StatusColors.warn,
+                ),
+                const SizedBox(height: 8),
+                StatefulBuilder(
+                  builder: (context, setLocal) => SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'skip', label: Text('跳过冲突项')),
+                      ButtonSegment(value: 'replace', label: Text('替换冲突项')),
+                    ],
+                    selected: {conflictPolicy},
+                    onSelectionChanged: (value) => setLocal(() {
+                      conflictPolicy = value.first;
+                    }),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  preview.conflicts.take(5).map((item) => '${item['name']}：${item['reason']}').join('\n'),
+                  style: const TextStyle(fontSize: 11.5),
+                  maxLines: 5,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
               if (preview.items.isNotEmpty)
                 Container(
@@ -361,7 +406,7 @@ class _LibraryPageState extends State<LibraryPage> {
     if (confirmed != true || !mounted) return;
 
     try {
-      await _api.importFiles(paths);
+      await _api.importFiles(paths, conflictPolicy: conflictPolicy);
       _toast('已加入队列：导入 ${preview.toAdd} 首');
       if (mounted) await context.read<AppState>().refreshNow();
     } catch (e) {
@@ -663,9 +708,7 @@ class _LibraryPageState extends State<LibraryPage> {
     final numbers = _selected.length;
     final name = await _askPlaylistName(
       title: '新建歌单',
-      hint: numbers > 0
-          ? '会把当前选中的 $numbers 首一起放进去'
-          : '给这个歌单起个名字',
+      hint: numbers > 0 ? '会把当前选中的 $numbers 首一起放进去' : '给这个歌单起个名字',
     );
     if (name == null) return;
     try {
@@ -851,7 +894,18 @@ class _LibraryPageState extends State<LibraryPage> {
       },
       child: Focus(
         autofocus: true,
-        child: Column(
+        child: DropTarget(
+          onDragDone: (detail) {
+            final paths = detail.files
+                .map((file) => file.path)
+                .where(_isAudioPath)
+                .toList();
+            if (paths.isNotEmpty && !busy) unawaited(_import(paths));
+            if (paths.isEmpty && detail.files.isNotEmpty) {
+              _toast('拖入的文件不是支持的音频格式。', error: true);
+            }
+          },
+          child: Column(
           children: <Widget>[
             _toolbar(page, busy),
             const Divider(height: 1),
@@ -861,10 +915,16 @@ class _LibraryPageState extends State<LibraryPage> {
             // 分页只对「全部歌曲」有意义：歌单里的曲目是一次取完的
             if (!_playlistMode && page != null && page.pages > 1) _pager(page),
           ],
+          ),
         ),
       ),
     );
   }
+
+  bool _isAudioPath(String path) => const <String>{
+    '.mp3', '.m4a', '.m4b', '.aac', '.flac', '.wav', '.ogg', '.oga',
+    '.opus', '.ape', '.wv', '.wma', '.mpc', '.aiff', '.aif', '.aa', '.m4p',
+  }.contains('.${path.split('.').last.toLowerCase()}');
 
   Widget _toolbar(TrackPage? page, bool busy) {
     return Padding(
@@ -881,80 +941,80 @@ class _LibraryPageState extends State<LibraryPage> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: <Widget>[
-          // 视图模式。放在最前面：它是"这一页在看什么"的开关，
-          // 用户第一眼就该看到，而不是藏在别处。
-          SegmentedButton<bool>(
-            segments: const <ButtonSegment<bool>>[
-              ButtonSegment<bool>(
-                value: false,
-                label: Text('全部歌曲'),
-                icon: Icon(Icons.library_music_outlined, size: 16),
-              ),
-              ButtonSegment<bool>(
-                value: true,
-                label: Text('歌单'),
-                icon: Icon(Icons.queue_music_outlined, size: 16),
-              ),
-            ],
-            selected: <bool>{_playlistMode},
-            showSelectedIcon: false,
-            onSelectionChanged: (value) => _switchMode(value.first),
-          ),
-          const SizedBox(width: 14),
-          if (!_playlistMode) ...<Widget>[
-          SizedBox(
-            width: 260,
-            child: TextField(
-              controller: _search,
-              decoration: InputDecoration(
-                hintText: '搜索曲名 / 艺人 / 专辑',
-                prefixIcon: const Icon(Icons.search, size: 18),
-                isDense: true,
-                border: const OutlineInputBorder(),
-                suffixIcon: _search.text.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.clear, size: 16),
-                        onPressed: () {
-                          _search.clear();
+                  // 视图模式。放在最前面：它是"这一页在看什么"的开关，
+                  // 用户第一眼就该看到，而不是藏在别处。
+                  SegmentedButton<bool>(
+                    segments: const <ButtonSegment<bool>>[
+                      ButtonSegment<bool>(
+                        value: false,
+                        label: Text('全部歌曲'),
+                        icon: Icon(Icons.library_music_outlined, size: 16),
+                      ),
+                      ButtonSegment<bool>(
+                        value: true,
+                        label: Text('歌单'),
+                        icon: Icon(Icons.queue_music_outlined, size: 16),
+                      ),
+                    ],
+                    selected: <bool>{_playlistMode},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (value) => _switchMode(value.first),
+                  ),
+                  const SizedBox(width: 14),
+                  if (!_playlistMode) ...<Widget>[
+                    SizedBox(
+                      width: 260,
+                      child: TextField(
+                        controller: _search,
+                        decoration: InputDecoration(
+                          hintText: '搜索曲名 / 艺人 / 专辑',
+                          prefixIcon: const Icon(Icons.search, size: 18),
+                          isDense: true,
+                          border: const OutlineInputBorder(),
+                          suffixIcon: _search.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  icon: const Icon(Icons.clear, size: 16),
+                                  onPressed: () {
+                                    _search.clear();
+                                    unawaited(_load(page: 1));
+                                  },
+                                ),
+                        ),
+                        onSubmitted: (_) => _load(page: 1),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () => _load(page: 1),
+                      child: const Text('搜索'),
+                    ),
+                    const SizedBox(width: 16),
+                    if (page != null) ...<Widget>[
+                      const Text('排序', style: TextStyle(fontSize: 12.5)),
+                      const SizedBox(width: 6),
+                      DropdownButton<String>(
+                        value: _sort,
+                        isDense: true,
+                        underline: const SizedBox.shrink(),
+                        items: <DropdownMenuItem<String>>[
+                          for (final option in page.sorts)
+                            DropdownMenuItem<String>(
+                              value: option.value,
+                              child: Text(
+                                option.label,
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setState(() => _sort = value);
                           unawaited(_load(page: 1));
                         },
                       ),
-              ),
-              onSubmitted: (_) => _load(page: 1),
-            ),
-          ),
-          const SizedBox(width: 8),
-          OutlinedButton(
-            onPressed: () => _load(page: 1),
-            child: const Text('搜索'),
-          ),
-          const SizedBox(width: 16),
-          if (page != null) ...<Widget>[
-            const Text('排序', style: TextStyle(fontSize: 12.5)),
-            const SizedBox(width: 6),
-            DropdownButton<String>(
-              value: _sort,
-              isDense: true,
-              underline: const SizedBox.shrink(),
-              items: <DropdownMenuItem<String>>[
-                for (final option in page.sorts)
-                  DropdownMenuItem<String>(
-                    value: option.value,
-                    child: Text(
-                      option.label,
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-              ],
-              onChanged: (value) {
-                if (value == null) return;
-                setState(() => _sort = value);
-                unawaited(_load(page: 1));
-              },
-            ),
-          ],
-          ],  // end if (!_playlistMode)
+                    ],
+                  ], // end if (!_playlistMode)
                 ],
               ),
             ),
@@ -1039,6 +1099,8 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 长得不一样的话，改一处必然漏另一处。
   Widget _trackTile(TrackRow track) {
     final selected = _selected.contains(track.dbId);
+    final media = context.watch<MediaPlaybackController?>();
+    final isPlaying = media?.path == track.path && media?.playing == true;
     return ContextMenuRegion(
       actions: () => _menuFor(track),
       child: ListTile(
@@ -1046,12 +1108,25 @@ class _LibraryPageState extends State<LibraryPage> {
         selected: selected,
         selectedTileColor: Theme.of(context).colorScheme.primaryContainer
             .withValues(alpha: 0.35),
-        leading: Icon(
-          selected ? Icons.check_box : Icons.check_box_outline_blank,
-          size: 18,
-          color: selected
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).colorScheme.outline,
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: Icon(isPlaying ? Icons.pause : Icons.play_arrow),
+              tooltip: isPlaying ? '暂停播放' : '播放歌曲',
+              visualDensity: VisualDensity.compact,
+              onPressed: media == null || track.path.isEmpty
+                  ? null
+                  : () => media.toggle(track.path),
+            ),
+            Icon(
+              selected ? Icons.check_box : Icons.check_box_outline_blank,
+              size: 18,
+              color: selected
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.outline,
+            ),
+          ],
         ),
         title: Text(
           track.title,
@@ -1084,11 +1159,54 @@ class _LibraryPageState extends State<LibraryPage> {
                 style: const TextStyle(fontSize: 11.5),
               ),
             ),
+            IconButton(
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              tooltip: '编辑歌曲',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _editTrack(track),
+            ),
           ],
         ),
         onTap: () => _onRowTap(track),
       ),
     );
+  }
+
+  Future<void> _editTrack(TrackRow track) async {
+    try {
+      await showDialog<bool>(
+        context: context,
+        builder: (_) => TrackMetadataDialog(
+          api: _api,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          releaseDate: track.releaseDate.isEmpty
+              ? (track.year == 0 ? '' : '${track.year}')
+              : track.releaseDate,
+          lyrics: track.lyrics,
+          artworkUrl: track.dbId.isEmpty
+              ? null
+              : '${_api.baseUrl}/api/library/track/${Uri.encodeComponent(track.dbId)}/artwork',
+          onSave: (title, artist, album, releaseDate, lyrics, coverPath) async {
+            final year = int.tryParse(releaseDate.split('-').first) ?? 0;
+            await _api.editIpodTrack(
+              dbId: track.dbId,
+              title: title,
+              artist: artist,
+              album: album,
+              year: year,
+              releaseDate: releaseDate,
+              lyrics: lyrics,
+              coverPath: coverPath,
+            );
+            _toast('已加入队列：编辑歌曲');
+          },
+        ),
+      );
+    } catch (e) {
+      _toast(e.toString(), error: true);
+    }
   }
 
   /// 一首 iPod 曲目的右键菜单。
@@ -1255,21 +1373,21 @@ class _LibraryPageState extends State<LibraryPage> {
                   child: LoadingLine(text: '正在读取歌单里的曲目…'),
                 )
               : tracks.tracks.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Notice(
-                        icon: Icons.queue_music_outlined,
-                        title: '「${tracks.name}」还是空的',
-                        text: _current?.editable == false
-                            ? (_current?.readonlyReason ?? '')
-                            : '切到「全部歌曲」勾选几首，再点下面的「加入歌单…」。',
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: tracks.tracks.length,
-                      itemBuilder: (context, index) =>
-                          _trackTile(tracks.tracks[index]),
-                    ),
+              ? Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Notice(
+                    icon: Icons.queue_music_outlined,
+                    title: '「${tracks.name}」还是空的',
+                    text: _current?.editable == false
+                        ? (_current?.readonlyReason ?? '')
+                        : '切到「全部歌曲」勾选几首，再点下面的「加入歌单…」。',
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: tracks.tracks.length,
+                  itemBuilder: (context, index) =>
+                      _trackTile(tracks.tracks[index]),
+                ),
         ),
       ],
     );
@@ -1319,7 +1437,10 @@ class _LibraryPageState extends State<LibraryPage> {
                     padding: const EdgeInsets.only(right: 6),
                     child: ActionChip(
                       avatar: const Icon(Icons.add, size: 15),
-                      label: const Text('新建歌单', style: TextStyle(fontSize: 12.5)),
+                      label: const Text(
+                        '新建歌单',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
                       // 读歌单的过程中不让点：这些操作都要先知道"现在有哪些歌单"
                       // （比如新建要查重名），拿旧数据去写会撞车
                       onPressed: _plLoading ? null : _createPlaylist,
@@ -1382,13 +1503,15 @@ class _LibraryPageState extends State<LibraryPage> {
                     onPressed: _playlistTracks?.tracks.isEmpty ?? true
                         ? null
                         : () => setState(() {
-                              _selected
-                                ..clear()
-                                ..addAll(
-                                  _playlistTracks!.tracks.map((t) => t.dbId),
-                                );
-                            }),
-                    child: Text('全选本歌单（${_playlistTracks?.tracks.length ?? 0} 首）'),
+                            _selected
+                              ..clear()
+                              ..addAll(
+                                _playlistTracks!.tracks.map((t) => t.dbId),
+                              );
+                          }),
+                    child: Text(
+                      '全选本歌单（${_playlistTracks?.tracks.length ?? 0} 首）',
+                    ),
                   ),
                   TextButton(
                     onPressed: _clearSelection,
