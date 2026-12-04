@@ -197,6 +197,8 @@ def convert(payload: ConvertRequest, ctx: WebContext = Depends(get_ctx)) -> dict
         "convert_media",
         f"转换 {len(sources)} 个文件为 {payload.target.upper()}",
         lambda handle: _run_convert(ctx, handle, sources, payload.target, payload.sync_after),
+        title_key="jobTitleConvertFiles",
+        title_args={"count": len(sources), "format": payload.target.upper()},
     )
     return {"job_id": job.id, "message": "已加入队列：格式转换"}
 
@@ -384,6 +386,8 @@ def sync(payload: IdsRequest, ctx: WebContext = Depends(get_ctx)) -> dict[str, A
         "sync_conversions",
         f"同步 {len(files)} 个转换文件到 iPod",
         lambda handle: _run_import(ctx, handle, [str(path) for path in files]),
+        title_key="jobTitleSyncConverted",
+        title_args={"count": len(files)},
     )
     return {"job_id": job.id}
 
@@ -398,6 +402,8 @@ def delete(payload: IdsRequest, ctx: WebContext = Depends(get_ctx)) -> dict[str,
         "delete_conversions",
         f"删除 {len(payload.ids)} 个转换文件",
         lambda handle: _run_delete(ctx, handle, payload.ids),
+        title_key="jobTitleDeleteConverted",
+        title_args={"count": len(payload.ids)},
     )
     return {"job_id": job.id}
 

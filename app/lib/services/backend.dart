@@ -516,8 +516,9 @@ class BackendService extends ChangeNotifier {
     // Debug→runner→x64→windows→build→app 才到项目根（**第 6 层**）。
     // 只找 6 层的话刚好差一步，症状是"找不到项目目录"。
     for (var depth = 0; depth < 10; depth++) {
-      if (File('${dir.path}${Platform.pathSeparator}pyproject.toml')
-          .existsSync()) {
+      if (File(
+        '${dir.path}${Platform.pathSeparator}pyproject.toml',
+      ).existsSync()) {
         return dir;
       }
       final parent = dir.parent;

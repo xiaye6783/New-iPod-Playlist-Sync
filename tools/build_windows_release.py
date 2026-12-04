@@ -67,13 +67,29 @@ def _win(path: Path) -> str:
     ★ 不能把 `Path` 直接交给 Windows 原生程序：在 MSYS 里 `str(Path)` 有时是
     `/c/...`，pip 会当相对路径解析成 `C:\\c\\...`（见模块开头第 ③ 条）。
     """
-    return str(path).replace("\\", "/")
+    value = str(path)
+    # Flutter's Windows toolchain cannot start from a UNC working directory.
+    # CI/dev machines sometimes expose the checkout through a mapped drive;
+    # allow callers to provide that drive without changing repository paths.
+    mapped_root = os.environ.get("IPOD_WINDOWS_MAPPED_ROOT", "").rstrip("\\/")
+    unc_root = os.environ.get("IPOD_WINDOWS_UNC_ROOT", "").rstrip("\\/")
+    if mapped_root and unc_root and value.casefold().startswith(unc_root.casefold()):
+        value = mapped_root + value[len(unc_root):]
+    return value.replace("\\", "/")
 
 
 def _run(cmd: list[str], *, env: dict[str, str], cwd: Path | None = None,
          allow_failure: bool = False) -> int:
     print(f"  $ {' '.join(cmd)}", flush=True)
-    result = subprocess.run(cmd, env=env, cwd=str(cwd or ROOT))
+    run_cwd = cwd or ROOT
+    # `cwd` must use the mapped drive too; passing a UNC path makes cmd.exe
+    # silently fall back to C:\\Windows and Flutter then reports no pubspec.
+    mapped_root = os.environ.get("IPOD_WINDOWS_MAPPED_ROOT", "").rstrip("\\/")
+    unc_root = os.environ.get("IPOD_WINDOWS_UNC_ROOT", "").rstrip("\\/")
+    cwd_text = str(run_cwd)
+    if mapped_root and unc_root and cwd_text.casefold().startswith(unc_root.casefold()):
+        cwd_text = mapped_root + cwd_text[len(unc_root):]
+    result = subprocess.run(cmd, env=env, cwd=cwd_text)
     if result.returncode != 0 and not allow_failure:
         raise SystemExit(f"命令失败（退出码 {result.returncode}）：{' '.join(cmd)}")
     return result.returncode
@@ -170,7 +186,7 @@ def main() -> int:
         _flutter(["clean"], env)
 
     print("══ ② 组装 Python 源码 ══")
-    _run([sys.executable, str(ROOT / "tools" / "assemble_python_app.py")], env=env)
+    _run([sys.executable, _win(ROOT / "tools" / "assemble_python_app.py")], env=env)
 
     # ★ pub get 会**因插件软链失败而返回非零**（Windows 没开开发者模式时），
     #   但它该做的事（解析依赖、写 .flutter-plugins-dependencies 和
@@ -239,7 +255,7 @@ def main() -> int:
     total = sum(f.stat().st_size for f in out.rglob("*") if f.is_file()) if out.is_dir() else 0
 
     print()
-    print(f"✅ 完成，用时 {time.time() - started:.0f} 秒")
+    print(f"[完成] 用时 {time.time() - started:.0f} 秒")
     print(f"   产物 {out}")
     print(f"   体积 {total / 1024 / 1024:.1f} MB")
     print()

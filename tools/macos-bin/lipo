@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Compatibility wrapper for Xcode lipo's single-arch -verify_arch syntax."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+
+SYSTEM_LIPO = "/usr/bin/lipo"
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    try:
+        verify_index = args.index("-verify_arch")
+    except ValueError:
+        os.execv(SYSTEM_LIPO, [SYSTEM_LIPO, *args])
+
+    architectures = args[verify_index + 1 :]
+    if len(architectures) <= 1:
+        os.execv(SYSTEM_LIPO, [SYSTEM_LIPO, *args])
+
+    prefix = args[: verify_index + 1]
+    for architecture in architectures:
+        result = subprocess.run([SYSTEM_LIPO, *prefix, architecture], check=False)
+        if result.returncode != 0:
+            return result.returncode
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

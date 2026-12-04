@@ -85,6 +85,11 @@ class Song:
     track_no: int = 0
     #: 0 免费 / 1 VIP / 4 付费专辑 / 8 低码率免费……接口原值
     fee: int = 0
+    # 平台专用的播放地址参数。网易云不使用；QQ 音乐需要把这些值随歌单
+    # 缓存保留下来，否则播放请求新建客户端后会丢失 VKey 所需元数据。
+    source_mid: str = ""
+    source_media_mid: str = ""
+    source_type: int = 0
 
     @property
     def artist_text(self) -> str:

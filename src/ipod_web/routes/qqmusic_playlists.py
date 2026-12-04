@@ -26,6 +26,13 @@ def playlist_songs(
     return playlists.playlist_songs(playlist_id, page, size, status, search, _ctx(ctx))
 
 
+@router.get("/playlists/{playlist_id}/songs/{song_id}/play-url")
+def playlist_play_url(
+    playlist_id: int, song_id: int, ctx: WebContext = Depends(get_ctx)
+):
+    return playlists.play_url_result(_ctx(ctx), playlist_id, song_id)
+
+
 @router.get("/playlists/{playlist_id}/ids")
 def playlist_ids(playlist_id: int, status: str = "all", ctx: WebContext = Depends(get_ctx)):
     return playlists.playlist_ids(playlist_id, status, _ctx(ctx))

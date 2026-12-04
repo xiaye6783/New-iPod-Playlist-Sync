@@ -212,6 +212,21 @@ def test_adapt_song_falls_back_to_song_mid_for_download_filename() -> None:
     assert client._song_files[9] == ("song-mid", "song-mid", 0)
 
 
+def test_cached_song_can_restore_playback_metadata() -> None:
+    client = QQMusicClient(credential_json(), min_interval=0.2)
+    song = Song(
+        id=9,
+        name="cached",
+        source_mid="song-mid",
+        source_media_mid="media-mid",
+        source_type=7,
+    )
+
+    client.remember_song(song)
+
+    assert client._song_files[9] == ("song-mid", "media-mid", 7)
+
+
 async def _no_wait() -> None:
     return None
 

@@ -15,7 +15,9 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_localizations.dart';
 import '../theme.dart';
+import 'common.dart';
 
 /// 右键菜单里的一项。
 class SongAction {
@@ -87,13 +89,13 @@ Future<void> showSongMenu(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Text(
+                  AppText(
                     action.label,
                     style: TextStyle(fontSize: 13, color: color),
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (action.unavailableReason != null)
-                    Text(
+                    AppText(
                       action.unavailableReason!,
                       style: TextStyle(
                         fontSize: 11,
@@ -158,7 +160,12 @@ Future<void> copyText(
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      content: Text(text.isEmpty ? '没有内容可复制' : '$what已复制：$text'),
+      content: Text(
+        context.tr(text.isEmpty ? 'copyEmpty' : 'copySuccess', {
+          'what': context.ui(what),
+          'text': text,
+        }),
+      ),
       duration: const Duration(seconds: 2),
       backgroundColor: text.isEmpty ? StatusColors.warn : null,
     ),

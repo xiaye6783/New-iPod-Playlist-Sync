@@ -392,8 +392,13 @@ void main() {
       await tester.tap(find.byType(Checkbox).at(1));
       await tester.pump();
 
-      final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, '开始修复'),
+      final button = tester.widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text('开始修复'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ButtonStyleButton,
+          ),
+        ),
       );
       expect(button.onPressed, isNull, reason: '一个都没勾还能点，等于发一个空请求');
 

@@ -41,6 +41,7 @@ def login_start(ctx: WebContext = Depends(get_ctx)) -> dict[str, Any]:
     job = ctx.jobs.submit(
         "qqmusic_login", "QQ 音乐扫码登录",
         lambda handle: run_qq_login(ctx, handle, session),
+        title_key="jobTitleQqMusicLogin",
     )
     session.job_id = job.id
     if not session.ready.wait(timeout=QR_READY_WAIT):

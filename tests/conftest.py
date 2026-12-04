@@ -234,6 +234,10 @@ class FakeNcmClient:
         self.liked_ids: list[int] = []
         #: 单独数"读了几次歌单列表"，用来断言缓存真的生效了。
         self.playlist_calls = 0
+        self.play_url = "https://cdn.example.test/full.mp3"
+        self.play_trial = False
+        self.play_unavailable_reason = ""
+        self.play_cookies: list[str] = []
 
     def _note_thread(self) -> None:
         import threading
@@ -313,6 +317,22 @@ class FakeNcmClient:
         by_id = {s.id: s for group in self.tracks.values() for s in group}
         by_id.update({s.id: s for s in self.liked_songs})
         return [by_id[i] for i in song_ids if i in by_id]
+
+    def song_url(self, song_id: int, level: str = "exhigh", cookie: str = "") -> Any:
+        from ipod_cli.ncm.client import SongUrl
+
+        self.request_count += 1
+        self._note_thread()
+        self.play_cookies.append(cookie)
+        return SongUrl(
+            song_id=song_id,
+            url=self.play_url,
+            level=level,
+            bitrate=320000,
+            size=123456,
+            unavailable_reason=self.play_unavailable_reason,
+            trial=self.play_trial,
+        )
 
 
 @pytest.fixture

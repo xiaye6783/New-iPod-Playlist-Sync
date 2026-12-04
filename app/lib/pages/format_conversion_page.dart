@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api/client.dart';
+import '../l10n/app_localizations.dart';
 import '../services/file_picker.dart';
 import '../services/media_playback.dart';
 import '../state/app_state.dart';
@@ -37,8 +38,9 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
     unawaited(_load());
   }
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: AppText(text)));
 
   Future<void> _load() async {
     setState(() => _loading = true);
@@ -64,6 +66,7 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
   }
 
   Future<void> _convert([List<String>? incoming]) async {
+    final l10n = context.l10n;
     final paths = incoming ?? await _picker.pickConvertibleFiles();
     if (paths.isEmpty) return;
     try {
@@ -76,27 +79,31 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('确认格式转换'),
-          content: Text(
-            '将 ${preview['count']} 个文件转换为 ${preview['target']}。'
-            '${_syncAfter ? '\n转换完成后会继续同步到 iPod。' : ''}',
+          title: AppText(l10n.text('confirmConversion')),
+          content: AppText(
+            l10n.text('conversionConfirmBody', {
+                  'count': preview['count'] ?? 0,
+                  'target': preview['target'] ?? _target.toUpperCase(),
+                }) +
+                (_syncAfter ? '\n${l10n.text('syncAfterConversionHint')}' : ''),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: AppText(l10n.text('cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('开始转换'),
+              child: AppText(l10n.text('startConversion')),
             ),
           ],
         ),
       );
       if (confirmed != true) return;
       await _api.convertFiles(paths, target: _target, syncAfter: _syncAfter);
-      if (mounted) await context.read<AppState>().refreshNow();
-      _message('已加入队列，请到「进度」查看。');
+      if (!mounted) return;
+      await context.read<AppState>().refreshNow();
+      if (mounted) _message(l10n.text('queuedSeeProgress'));
     } catch (error) {
       _message(error.toString());
     }
@@ -104,10 +111,12 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
 
   Future<void> _sync() async {
     if (_selected.isEmpty) return;
+    final l10n = context.l10n;
     try {
       await _api.syncConversions(_selected.toList());
-      if (mounted) await context.read<AppState>().refreshNow();
-      _message('已加入队列，请到「进度」查看。');
+      if (!mounted) return;
+      await context.read<AppState>().refreshNow();
+      if (mounted) _message(l10n.text('queuedSeeProgress'));
     } catch (error) {
       _message(error.toString());
     }
@@ -115,24 +124,28 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
 
   Future<void> _delete() async {
     if (_selected.isEmpty) return;
+    final l10n = context.l10n;
     try {
       final preview = await _api.conversionDeletePreview(_selected.toList());
       if (!mounted) return;
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('确认删除转换文件'),
-          content: Text(
-            '将永久删除 ${preview['count']} 个文件，释放 ${preview['size_text']}。',
+          title: AppText(l10n.text('confirmDeleteConverted')),
+          content: AppText(
+            l10n.text('deleteConvertedBody', {
+              'count': preview['count'] ?? 0,
+              'size': preview['size_text'] ?? '',
+            }),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: AppText(l10n.text('cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认删除'),
+              child: AppText(l10n.text('confirmDelete')),
             ),
           ],
         ),
@@ -143,7 +156,7 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
         previewId: preview['preview_id'].toString(),
       );
       _selected.clear();
-      _message('已加入队列：删除转换文件');
+      if (mounted) _message(l10n.text('deleteConvertedQueued'));
     } catch (error) {
       _message(error.toString());
     }
@@ -152,6 +165,7 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
   Future<void> _editItem(Map<String, dynamic> item) async {
     final id = item['id']?.toString() ?? '';
     if (id.isEmpty) return;
+    final l10n = context.l10n;
     await showDialog<bool>(
       context: context,
       builder: (_) => TrackMetadataDialog(
@@ -172,7 +186,7 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
             coverPath: coverPath,
           );
           await _load();
-          _message('转换文件信息已保存');
+          if (mounted) _message(l10n.text('convertedMetadataSaved'));
         },
       ),
     );
@@ -189,21 +203,21 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
       padding: const EdgeInsets.all(18),
       children: [
         SectionTitle(
-          title: '格式转换',
-          subtitle: '音频或视频转 MP3 / WAV，产物保存在应用数据目录',
+          title: context.tr('conversion'),
+          subtitle: context.tr('conversionSubtitle'),
           action: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
                 onPressed: _loading ? null : _load,
                 icon: const Icon(Icons.refresh),
-                tooltip: '重新读取',
+                tooltip: context.tr('refresh'),
               ),
               const SizedBox(width: 6),
               FilledButton.icon(
                 onPressed: _ffmpegAvailable ? () => _convert() : null,
                 icon: const Icon(Icons.add),
-                label: const Text('添加文件'),
+                label: AppText(context.tr('addFiles')),
               ),
             ],
           ),
@@ -216,8 +230,8 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
           children: [
             SegmentedButton<String>(
               segments: const [
-                ButtonSegment(value: 'mp3', label: Text('MP3')),
-                ButtonSegment(value: 'wav', label: Text('WAV')),
+                ButtonSegment(value: 'mp3', label: AppText('MP3')),
+                ButtonSegment(value: 'wav', label: AppText('WAV')),
               ],
               selected: {_target},
               onSelectionChanged: (value) =>
@@ -227,35 +241,30 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
               value: _syncAfter,
               onChanged: (value) => setState(() => _syncAfter = value ?? false),
             ),
-            const Text('转换后同步 iPod'),
+            AppText(context.tr('syncAfterConversion')),
           ],
         ),
         const SizedBox(height: 10),
         if (!_ffmpegAvailable)
           Notice(
             icon: Icons.error_outline,
-            title: 'FFmpeg 不可用',
+            title: context.tr('ffmpegUnavailable'),
             text: _ffmpegDetail,
           ),
-        const Notice(
+        Notice(
           icon: Icons.lock_outline,
-          text:
-              '加密格式：NCM、MGG、MFLAC、KGG、KGM、KGMA。'
-              '支持解包本地文件；部分 MGG、MFLAC、KGG 文件需要原下载设备或账号保存的本地密钥。',
+          text: context.tr('encryptedFormatsHint'),
         ),
-        const Notice(
+        Notice(
           icon: Icons.info_outline,
-          title: '支持的常用格式',
-          text:
-              '音频：MP3、M4A、AAC、FLAC、WAV、AIFF、OGG、OPUS、APE、WMA。\n'
-              '视频：MP4、M4V、MOV、AVI、MKV、WEBM、MPEG、MPG、3GP。\n'
-              '导出格式：MP3 或 WAV。',
+          title: context.tr('supportedFormats'),
+          text: context.tr('supportedFormatsBody'),
         ),
         if (_directory.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              '保存位置：$_directory',
+            child: AppText(
+              '${context.tr('saveLocation')}：$_directory',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -268,21 +277,23 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
                 FilledButton.icon(
                   onPressed: _sync,
                   icon: const Icon(Icons.sync),
-                  label: Text('同步 ${_selected.length} 个'),
+                  label: AppText(
+                    context.tr('syncItems', {'count': _selected.length}),
+                  ),
                 ),
                 OutlinedButton.icon(
                   onPressed: _delete,
                   icon: const Icon(Icons.delete_outline),
-                  label: const Text('删除'),
+                  label: AppText(context.tr('delete')),
                 ),
               ],
             ),
           ),
         if (_items.isEmpty && !_loading)
-          const Notice(
+          Notice(
             icon: Icons.audio_file_outlined,
-            title: '还没有转换文件',
-            text: '可以拖入音频或视频，也可以点击右上角添加。',
+            title: context.tr('noConvertedFiles'),
+            text: context.tr('noConvertedFilesHint'),
           )
         else
           ..._items.map((item) {
@@ -300,8 +311,8 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
                             : Icons.play_arrow,
                       ),
                       tooltip: media?.path == path && media?.playing == true
-                          ? '暂停播放'
-                          : '播放歌曲',
+                          ? context.tr('pause')
+                          : context.tr('play'),
                       visualDensity: VisualDensity.compact,
                       onPressed: media == null || path.isEmpty
                           ? null
@@ -318,11 +329,11 @@ class _FormatConversionPageState extends State<FormatConversionPage> {
                   ),
                 ],
               ),
-              title: Text(item['name'].toString()),
-              subtitle: Text('${item['format']} · ${item['size_text']}'),
+              title: AppText(item['name'].toString()),
+              subtitle: AppText('${item['format']} · ${item['size_text']}'),
               trailing: IconButton(
                 icon: const Icon(Icons.edit_outlined, size: 18),
-                tooltip: '编辑歌曲',
+                tooltip: context.tr('editTrack'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _editItem(item),
               ),

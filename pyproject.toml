@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ipod-cli"
-version = "0.4.0"
+version = "0.4.1"
 description = "Minimal iPod Classic song import/export tool. Trimmed from iOpenPod (MIT)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -12,7 +12,10 @@ requires-python = ">=3.11"
 dependencies = [
     "mutagen>=1.47.0,<2.0.0",
     "pillow>=11.0.0,<12.0.0",
-    "numpy>=2.0.0,<3.0.0",
+    # 2.2.6 publishes CPython 3.13 wheels for macOS 11 arm64 and older Intel.
+    # Newer releases also publish macOS 14-only wheels that can be selected by
+    # the embedded-Python packager and silently raise the app's system floor.
+    "numpy==2.2.6",
     "pycryptodome>=3.20.0,<4.0.0",
     "tzdata>=2024.1",
     "fastapi>=0.141.1",

@@ -273,7 +273,7 @@ class _RepairDialogState extends State<_RepairDialog> {
         children: <Widget>[
           Icon(Icons.build_circle_outlined, size: 20),
           SizedBox(width: 8),
-          Text('数据库修复'),
+          AppText('数据库修复'),
         ],
       ),
       content: SizedBox(
@@ -298,7 +298,7 @@ class _RepairDialogState extends State<_RepairDialog> {
               ),
               SizedBox(width: 14),
               Expanded(
-                child: Text(
+                child: AppText(
                   '正在扫描 iPod…\n'
                   '文件多的话要几十秒。不想等可以点右下角「取消扫描」。',
                   style: TextStyle(fontSize: 13.5, height: 1.7),
@@ -328,7 +328,7 @@ class _RepairDialogState extends State<_RepairDialog> {
               ),
               SizedBox(width: 14),
               Expanded(
-                child: Text(
+                child: AppText(
                   '正在修复…\n这一步可能要几十秒，期间请不要拔设备。',
                   style: TextStyle(fontSize: 13.5, height: 1.7),
                 ),
@@ -371,11 +371,11 @@ class _RepairDialogState extends State<_RepairDialog> {
         for (final note in result.notes)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: Text('· $note', style: const TextStyle(fontSize: 13)),
+            child: AppText('· $note', style: const TextStyle(fontSize: 13)),
           ),
         if (result.freedBytes > 0) ...<Widget>[
           const SizedBox(height: 6),
-          Text(
+          AppText(
             '共释放 ${result.freedText}',
             style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
           ),
@@ -402,7 +402,7 @@ class _RepairDialogState extends State<_RepairDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(
+        AppText(
           '数据库 ${scan.dbTracks} 首 · 磁盘 ${scan.diskFiles} 个文件',
           style: TextStyle(
             fontSize: 12.5,
@@ -456,7 +456,7 @@ class _RepairDialogState extends State<_RepairDialog> {
           warn: true,
         ),
         const SizedBox(height: 16),
-        Text(
+        AppText(
           _plain('勾选的会被清掉，**不能撤销**。没勾的保持原样。'),
           style: TextStyle(
             fontSize: 12,
@@ -504,7 +504,7 @@ class _RepairDialogState extends State<_RepairDialog> {
                 ),
               ),
               Expanded(
-                child: Text(
+                child: AppText(
                   title,
                   style: TextStyle(
                     fontSize: 13.5,
@@ -513,7 +513,7 @@ class _RepairDialogState extends State<_RepairDialog> {
                   ),
                 ),
               ),
-              Text(
+              AppText(
                 empty ? '没有' : badge,
                 style: TextStyle(
                   fontSize: 12.5,
@@ -525,7 +525,7 @@ class _RepairDialogState extends State<_RepairDialog> {
           ),
           Padding(
             padding: const EdgeInsets.only(left: 28, top: 2),
-            child: Text(
+            child: AppText(
               _plain(why),
               style: TextStyle(
                 fontSize: 12,
@@ -537,7 +537,7 @@ class _RepairDialogState extends State<_RepairDialog> {
           if (samples.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 28, top: 6),
-              child: Text(
+              child: AppText(
                 samples.take(previewCount).join('\n') +
                     (more > previewCount
                         ? '\n…… 还有 ${more - previewCount} 个'
@@ -562,33 +562,33 @@ class _RepairDialogState extends State<_RepairDialog> {
         return <Widget>[
           TextButton(
             onPressed: _cancelAndClose,
-            child: Text(_phase == _Phase.scanning ? '取消扫描' : '取消修复'),
+            child: AppText(_phase == _Phase.scanning ? '取消扫描' : '取消修复'),
           ),
         ];
 
       case _Phase.error:
         return <Widget>[
-          TextButton(onPressed: _close, child: const Text('关闭')),
-          FilledButton(onPressed: _startScan, child: const Text('重新扫描')),
+          TextButton(onPressed: _close, child: const AppText('关闭')),
+          FilledButton(onPressed: _startScan, child: const AppText('重新扫描')),
         ];
 
       case _Phase.done:
         return <Widget>[
-          FilledButton(onPressed: _close, child: const Text('完成')),
+          FilledButton(onPressed: _close, child: const AppText('完成')),
         ];
 
       case _Phase.ready:
         final scan = _scan;
         if (scan != null && scan.clean) {
           return <Widget>[
-            FilledButton(onPressed: _close, child: const Text('知道了')),
+            FilledButton(onPressed: _close, child: const AppText('知道了')),
           ];
         }
         return <Widget>[
-          TextButton(onPressed: _close, child: const Text('取消')),
+          TextButton(onPressed: _close, child: const AppText('取消')),
           FilledButton.icon(
             icon: const Icon(Icons.build_outlined, size: 17),
-            label: const Text('开始修复'),
+            label: const AppText('开始修复'),
             onPressed: _anythingSelected ? _startClean : null,
           ),
         ];

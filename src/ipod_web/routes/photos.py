@@ -81,8 +81,10 @@ def _capabilities(device) -> dict[str, dict[str, Any]]:
     if caps is None:
         reason = "无法确认当前 iPod 的具体型号，为保护设备，已停用此功能。"
         return {
-            "photo": {"supported": False, "state": "unknown", "reason": reason},
-            "video": {"supported": False, "state": "unknown", "reason": reason},
+            "photo": {"supported": False, "state": "unknown", "reason": reason,
+                      "reason_key": "mediaCapabilityUnknown", "reason_args": {}},
+            "video": {"supported": False, "state": "unknown", "reason": reason,
+                      "reason_key": "mediaCapabilityUnknown", "reason_args": {}},
         }
 
     return {
@@ -90,11 +92,15 @@ def _capabilities(device) -> dict[str, dict[str, Any]]:
             "supported": caps.supports_photo,
             "state": "supported" if caps.supports_photo else "unsupported",
             "reason": "" if caps.supports_photo else f"{identity} 不支持照片显示。",
+            "reason_key": "" if caps.supports_photo else "mediaUnsupportedPhoto",
+            "reason_args": {} if caps.supports_photo else {"identity": identity},
         },
         "video": {
             "supported": caps.supports_video,
             "state": "supported" if caps.supports_video else "unsupported",
             "reason": "" if caps.supports_video else f"{identity} 不支持视频播放。",
+            "reason_key": "" if caps.supports_video else "mediaUnsupportedVideo",
+            "reason_args": {} if caps.supports_video else {"identity": identity},
         },
     }
 
@@ -197,6 +203,7 @@ def list_photos(
         "capabilities": _capabilities(device),
         "photo_database": False,
         "note": "当前仅管理 Photos 目录中的文件；尚未写入经典 iPod 的相册数据库。",
+        "note_key": "photosDirectoryNote",
     }
 
 
@@ -250,6 +257,8 @@ def do_import(payload: PathsRequest, ctx: WebContext = Depends(get_ctx)) -> dict
         f"{payload.kind}_import",
         f"导入 {len(payload.paths)} 个{label}",
         lambda handle: _run_import(ctx, handle, payload.kind, payload.paths, payload.conflict_policy),
+        title_key="jobTitleImportPhotos" if payload.kind == "photo" else "jobTitleImportVideos",
+        title_args={"count": len(payload.paths)},
     )
     return {"ok": True, "job_id": job.id}
 
@@ -336,7 +345,12 @@ def do_delete(payload: DeleteRequest, ctx: WebContext = Depends(get_ctx)) -> dic
     if entry is None or time.monotonic() - entry[0] > 600 or entry[1] != root or entry[2] != payload.kind or entry[3] != frozenset(payload.ids):
         raise HTTPException(status_code=409, detail="删除预览已失效，请重新预览确认")
     label = _kind_label(payload.kind)
-    job = ctx.jobs.submit(f"{payload.kind}_delete", f"删除 {len(payload.ids)} 个{label}", lambda handle: _run_delete(ctx, handle, payload.ids))
+    job = ctx.jobs.submit(
+        f"{payload.kind}_delete", f"删除 {len(payload.ids)} 个{label}",
+        lambda handle: _run_delete(ctx, handle, payload.ids),
+        title_key="jobTitleDeletePhotos" if payload.kind == "photo" else "jobTitleDeleteVideos",
+        title_args={"count": len(payload.ids)},
+    )
     return {"ok": True, "job_id": job.id}
 
 

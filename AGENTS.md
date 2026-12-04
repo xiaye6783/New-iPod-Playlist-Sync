@@ -108,6 +108,10 @@ uv run python tools/verify_embedded_release.py    # 自检：起进程 + 打接�
 uv run python tools/package_release.py            # 打 zip
 ```
 
+每次代码修改完成后，都要重新生成 macOS Universal 和 Windows x64 安装包，并验证
+产物确实包含本次修改。两个平台必须使用各自的原生工具链；当前主机缺少某个平台
+工具链时，要明确报告该平台未生成，**不得把旧包当作本次新包交付**。
+
 **用 uv，不要 pip。** 本机 `python` 可能是别的 venv，`PYTHONPATH` 常被设成别的
 site-packages 导致依赖错位——跑脚本一律 `env -u PYTHONPATH`。
 

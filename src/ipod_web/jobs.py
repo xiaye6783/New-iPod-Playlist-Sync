@@ -22,6 +22,7 @@ from __future__ import annotations
 import faulthandler
 import json
 import logging
+import re
 import tempfile
 import threading
 import time
@@ -88,6 +89,8 @@ class Job:
     id: str
     kind: str                       # download / push / remove / import / verify ...
     title: str                      # 给用户看的中文标题
+    title_key: str = ""             # 前端本地化键；空值兼容旧任务
+    title_args: dict[str, Any] = field(default_factory=dict)
     state: str = "queued"           # queued / running / done / failed / cancelled
     total: int = 0
     done: int = 0
@@ -106,6 +109,8 @@ class Job:
     #: 转码那 6 分钟里看到的就是"进度条不动"，以为卡死了——实测就是这么
     #: 被投诉的。阶段名 + 进度条一起看，才知道"在动，且在干哪一步"。
     stage: str = ""
+    stage_key: str = ""
+    stage_args: dict[str, Any] = field(default_factory=dict)
 
     #: 当前阶段是**什么时候开始的**。
     #:
@@ -233,6 +238,8 @@ class Job:
             "id": self.id,
             "kind": self.kind,
             "title": self.title,
+            "title_key": self.title_key,
+            "title_args": dict(self.title_args),
             "state": self.state,
             "error": self.error,
             "started_at": self.started_at,
@@ -241,6 +248,8 @@ class Job:
             "done": self.done,
             "current": self.current,
             "stage": self.stage,
+            "stage_key": self.stage_key,
+            "stage_args": dict(self.stage_args),
             "stage_started_at": self.stage_started_at,
             "result": self.result,
             "items": [dict(item) for item in self.items],
@@ -258,10 +267,18 @@ class Job:
         原来那些"进行中"的作业本来也不会再动了，报成进行中会让界面永远
         转着圈等一个不存在的任务。
         """
+        kind = str(data.get("kind", ""))
+        title = str(data.get("title", ""))
+        title_key = str(data.get("title_key", ""))
+        title_args = dict(data.get("title_args") or {})
+        if not title_key:
+            title_key, title_args = _title_translation(kind, title)
         job = cls(
             id=str(data.get("id", "")),
-            kind=str(data.get("kind", "")),
-            title=str(data.get("title", "")),
+            kind=kind,
+            title=title,
+            title_key=title_key,
+            title_args=title_args,
         )
         job.state = str(data.get("state", "done"))
         if job.state in ("queued", "running"):
@@ -273,6 +290,10 @@ class Job:
         job.done = int(data.get("done", 0))
         job.current = str(data.get("current", ""))
         job.stage = str(data.get("stage", ""))
+        job.stage_key = str(data.get("stage_key", ""))
+        job.stage_args = dict(data.get("stage_args") or {})
+        if not job.stage_key:
+            job.stage_key, job.stage_args = _stage_translation(job.stage)
         job.stage_started_at = data.get("stage_started_at")
         job.result = dict(data.get("result") or {})
         job.items = [dict(i) for i in (data.get("items") or [])]
@@ -285,7 +306,7 @@ class Job:
             )
             for line in (data.get("log") or [])
         ]
-        job.next_seq = (job.log[-1].seq + 1) if job.log else 0
+        job._next_seq = (job.log[-1].seq + 1) if job.log else 0
         return job
 
     def to_dict(self) -> dict[str, Any]:
@@ -298,6 +319,8 @@ class Job:
             "id": self.id,
             "kind": self.kind,
             "title": self.title,
+            "title_key": self.title_key,
+            "title_args": dict(self.title_args),
             "state": self.state,
             "state_text": STATE_TEXT.get(self.state, self.state),
             "total": self.total,
@@ -306,6 +329,8 @@ class Job:
             # 阶段名（"写入 iPod" / "重建数据库并签名" …）。界面把它显示在
             # 进度条上方——那 6 分钟里唯一能告诉用户"在动、在干哪一步"的东西。
             "stage": self.stage,
+            "stage_key": self.stage_key,
+            "stage_args": dict(self.stage_args),
             "percent": round(self.percent, 1),
             "error": self.error,
             "result": self.result,
@@ -329,6 +354,95 @@ STATE_TEXT = {
     "failed": "失败",
     "cancelled": "已取消",
 }
+
+
+_STATIC_JOB_KEYS = {
+    ("login", "扫码登录"): "jobTitleNeteaseLogin",
+    ("login", "网易云音乐扫码登录"): "jobTitleNeteaseLogin",
+    ("netease_login", "网易云音乐扫码登录"): "jobTitleNeteaseLogin",
+    ("qqmusic_login", "QQ 音乐扫码登录"): "jobTitleQqMusicLogin",
+    ("playlists", "读取歌单列表"): "jobTitlePlaylistList",
+    ("doctor", "环境自检"): "jobTitleDiagnostics",
+    ("repair_scan", "扫描设备"): "jobTitleRepairScan",
+    ("repair_clean", "修复设备"): "jobTitleRepairClean",
+}
+
+_STATIC_STAGE_KEYS = {
+    "导入个人信息文件": "jobStageImportDeviceContent",
+    "导入照片": "jobStageImportPhotos",
+    "导入视频": "jobStageImportVideos",
+    "读取歌单": "jobStageReadPlaylist",
+    "下载到本地": "jobStageDownloadLocal",
+    "转换文件": "jobStageConvertFiles",
+    "读取本地文件": "jobStageReadLocalFiles",
+    "替换冲突歌曲": "jobStageReplaceConflicts",
+    "写入 iPod": "jobStageWriteIpod",
+    "重新核对设备": "jobStageRecheckDevice",
+    "删除孤儿文件": "jobStageDeleteOrphans",
+    "删除残留临时文件": "jobStageDeleteTempFiles",
+    "重建数据库": "jobStageRebuildDatabase",
+    "重建数据库并签名": "jobStageRebuildAndSign",
+    "重建播放列表": "jobStageRebuildPlaylist",
+}
+
+
+def _match_translation(
+    text: str,
+    patterns: tuple[tuple[str, str, tuple[str, ...]], ...],
+) -> tuple[str, dict[str, Any]]:
+    for pattern, key, names in patterns:
+        match = re.fullmatch(pattern, text)
+        if match:
+            return key, dict(zip(names, match.groups(), strict=True))
+    return "", {}
+
+
+def _title_translation(kind: str, title: str) -> tuple[str, dict[str, Any]]:
+    static_key = _STATIC_JOB_KEYS.get((kind, title), "")
+    if static_key:
+        return static_key, {}
+    return _match_translation(
+        title,
+        (
+            (r"修改 iPod 名称为「(.+)」", "jobTitleRenameDevice", ("name",)),
+            (r"导入 (\d+) 个个人信息文件", "jobTitleImportDeviceContent", ("count",)),
+            (r"创建备忘录「(.+)」", "jobTitleCreateNote", ("name",)),
+            (r"编辑(.+)文件「(.+)」", "jobTitleEditDeviceContent", ("kind", "name")),
+            (r"删除 (\d+) 个个人信息文件", "jobTitleDeleteDeviceContent", ("count",)),
+            (r"导入 (\d+) 个照片", "jobTitleImportPhotos", ("count",)),
+            (r"导入 (\d+) 个视频", "jobTitleImportVideos", ("count",)),
+            (r"删除 (\d+) 个照片", "jobTitleDeletePhotos", ("count",)),
+            (r"删除 (\d+) 个视频", "jobTitleDeleteVideos", ("count",)),
+            (r"新建歌单「(.+)」", "jobTitleCreatePlaylist", ("name",)),
+            (r"歌单「(.+)」改名为「(.+)」", "jobTitleRenamePlaylist", ("old", "name")),
+            (r"删除歌单「(.+)」", "jobTitleDeletePlaylist", ("name",)),
+            (r"调整歌单「(.+)」", "jobTitleEditPlaylist", ("name",)),
+            (r"删除本地 (\d+) 首", "jobTitleDeleteLocalTracks", ("count",)),
+            (r"转换 (\d+) 个文件为 (.+)", "jobTitleConvertFiles", ("count", "format")),
+            (r"同步 (\d+) 个转换文件到 iPod", "jobTitleSyncConverted", ("count",)),
+            (r"删除 (\d+) 个转换文件", "jobTitleDeleteConverted", ("count",)),
+            (r"获取「(.+)」在线播放地址", "jobTitlePlayUrl", ("name",)),
+            (r"读取歌单「(.+)」曲目", "jobTitlePlaylistTracks", ("name",)),
+            (r"下载「(.+)」全部歌曲", "jobTitleDownloadPlaylist", ("name",)),
+            (r"同步「(.+)」全部歌曲", "jobTitleSyncPlaylist", ("name",)),
+            (r"下载「(.+)」选中的 (\d+) 首", "jobTitleDownloadSelected", ("name", "count")),
+            (r"同步「(.+)」选中的 (\d+) 首", "jobTitleSyncSelected", ("name", "count")),
+            (r"规划「(.+)」", "jobTitlePlanPlaylist", ("name",)),
+            (r"编辑歌曲「(.+)」", "jobTitleEditTrack", ("name",)),
+            (r"导入 (\d+) 个文件", "jobTitleImportFiles", ("count",)),
+            (r"删除 (\d+) 首", "jobTitleDeleteTracks", ("count",)),
+        ),
+    )
+
+
+def _stage_translation(text: str) -> tuple[str, dict[str, Any]]:
+    static_key = _STATIC_STAGE_KEYS.get(text, "")
+    if static_key:
+        return static_key, {}
+    return _match_translation(
+        text,
+        ((r"把 (\d+) MB 刷到设备（别拔线）", "jobStageFlushDevice", ("size",)),),
+    )
 
 
 class JobHandle:
@@ -381,7 +495,14 @@ class JobHandle:
     def warn(self, text: str) -> None:
         self._job.add_log(text, "warn")
 
-    def stage(self, text: str, total: int | None = None) -> None:
+    def stage(
+        self,
+        text: str,
+        total: int | None = None,
+        *,
+        key: str = "",
+        args: dict[str, Any] | None = None,
+    ) -> None:
         """换一个阶段，并把这一段的进度**归零重算**。
 
         ``total`` 是这一段大约要处理多少个（首歌 / 个文件）。给 ``None`` 表示
@@ -390,6 +511,9 @@ class JobHandle:
         "以为卡住了"，正是因为以前这几段什么都不报。
         """
         self._job.stage = text
+        inferred_key, inferred_args = _stage_translation(text)
+        self._job.stage_key = key or inferred_key
+        self._job.stage_args = dict(args) if args is not None else inferred_args
         self._job.current = ""
         self._job.done = 0
         self._job.total = int(total) if total else 0
@@ -591,13 +715,23 @@ class JobManager:
         kind: str,
         title: str,
         body: Callable[[JobHandle], Any],
+        *,
+        title_key: str = "",
+        title_args: dict[str, Any] | None = None,
     ) -> Job:
         """把一个作业排进队列，立刻返回（不等它跑完）。
 
         ``body`` 收一个 :class:`JobHandle`，在里面干活、报进度。
         它抛异常 = 作业失败；抛 :class:`JobCancelled` = 作业被取消。
         """
-        job = Job(id=uuid.uuid4().hex[:12], kind=kind, title=title)
+        inferred_key, inferred_args = _title_translation(kind, title)
+        job = Job(
+            id=uuid.uuid4().hex[:12],
+            kind=kind,
+            title=title,
+            title_key=title_key or inferred_key,
+            title_args=dict(title_args) if title_args is not None else inferred_args,
+        )
         with self._lock:
             self._jobs[job.id] = job
             self._order.append(job.id)

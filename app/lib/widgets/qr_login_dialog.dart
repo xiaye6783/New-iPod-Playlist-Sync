@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../l10n/app_localizations.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -75,8 +76,7 @@ class _LoginDialogState extends State<_LoginDialog> {
     super.dispose();
   }
 
-  Future<void> _cancelBackendOnce() =>
-      _cancelFuture ??= _cancelBackend();
+  Future<void> _cancelBackendOnce() => _cancelFuture ??= _cancelBackend();
 
   Future<void> _cancelBackend() async {
     try {
@@ -119,7 +119,7 @@ class _LoginDialogState extends State<_LoginDialog> {
         try {
           _image = base64Decode(state.imageBase64);
         } catch (_) {
-          _error = '二维码图片解不开';
+          _error = context.tr('qrCodeInvalid');
         }
       }
     });
@@ -176,7 +176,11 @@ class _LoginDialogState extends State<_LoginDialog> {
     final state = _state;
 
     return AlertDialog(
-      title: Text('扫码登录 ${widget.platform.label}'),
+      title: AppText(
+        context.tr('qrLoginTitle', {
+          'platform': context.tr(widget.platform.translationKey),
+        }),
+      ),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -184,13 +188,16 @@ class _LoginDialogState extends State<_LoginDialog> {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
             if (_starting)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 40),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Column(
                   children: <Widget>[
-                    CircularProgressIndicator(),
-                    SizedBox(height: 14),
-                    Text('正在获取二维码…', style: TextStyle(fontSize: 13)),
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 14),
+                    AppText(
+                      context.tr('loadingQrCode'),
+                      style: const TextStyle(fontSize: 13),
+                    ),
                   ],
                 ),
               )
@@ -199,7 +206,7 @@ class _LoginDialogState extends State<_LoginDialog> {
                 padding: const EdgeInsets.symmetric(vertical: 20),
                 child: Notice(
                   icon: Icons.error_outline,
-                  title: '拿不到二维码',
+                  title: context.tr('qrCodeUnavailable'),
                   text: _error!,
                   color: StatusColors.error,
                 ),
@@ -215,7 +222,7 @@ class _LoginDialogState extends State<_LoginDialog> {
                 ),
                 padding: const EdgeInsets.all(10),
                 child: _image == null
-                    ? const Center(child: Text('二维码已过期'))
+                    ? Center(child: AppText(context.tr('qrCodeExpired')))
                     : Image.memory(_image!, filterQuality: FilterQuality.none),
               ),
               const SizedBox(height: 14),
@@ -229,14 +236,17 @@ class _LoginDialogState extends State<_LoginDialog> {
                     _ => StatusColors.info,
                   }),
                   const SizedBox(width: 8),
-                  Text(state.message, style: const TextStyle(fontSize: 13.5)),
+                  AppText(
+                    state.message,
+                    style: const TextStyle(fontSize: 13.5),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
-              Text(
+              AppText(
                 widget.platform == MusicPlatform.qqmusic
-                    ? '使用手机 QQ 扫描上面的二维码，并在手机上确认。'
-                    : '用网易云音乐 App 扫描上面的二维码，在手机上点确认。',
+                    ? context.tr('qqQrHint')
+                    : context.tr('neteaseQrHint'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12,
@@ -250,10 +260,13 @@ class _LoginDialogState extends State<_LoginDialog> {
       ),
       actions: <Widget>[
         if (state.finished && !state.succeeded && _error == null)
-          TextButton(onPressed: _retry, child: const Text('换一张')),
+          TextButton(
+            onPressed: _retry,
+            child: AppText(context.tr('newQrCode')),
+          ),
         if (_error != null)
-          TextButton(onPressed: _retry, child: const Text('重试')),
-        TextButton(onPressed: _cancel, child: const Text('取消')),
+          TextButton(onPressed: _retry, child: AppText(context.tr('retry'))),
+        TextButton(onPressed: _cancel, child: AppText(context.tr('cancel'))),
       ],
     );
   }

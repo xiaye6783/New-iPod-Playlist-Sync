@@ -15,27 +15,32 @@ import hashlib
 import http.client
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 CACHE = ROOT / ".build-cache"
 PYTHON_VERSION = "3.13"
-NODE_VERSION = "24.11.1"
+NUMPY_VERSION = "2.2.6"
+# Node 20.19.5 is the newest tested LTS line whose official macOS binaries
+# retain a Big Sur arm64 deployment target (and 10.15 for Intel).
+NODE_VERSION = "20.19.5"
 API_VERSION = "4.41.1"
 API_INTEGRITY = "0QDKtLrSLfz4iP2M57nQTqRQuJkzJV2AUOjHSCSBgqOFQEoGkw4zSue8bbfkzz/lFRLvnIr9SjsrPj95BThxUQ=="
 FFMPEG_VERSION = "7.1.3"
 FFMPEG_SHA256 = "f0bf043299db9e3caacb435a712fc541fbb07df613c4b893e8b77e67baf3adbe"
 LAME_VERSION = "3.100"
 LAME_SHA256 = "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
-MACOS_DEPLOYMENT_TARGET = "12.0"
+MACOS_DEPLOYMENT_TARGET = "11.0"
 PRODUCT = "iPod Playlist Sync.app"
 DIST = ROOT / "dist"
 MACHO_MAGICS = {
@@ -63,6 +68,114 @@ def _python_at_least_311(executable: str) -> bool:
 def run(cmd: list[str], env: dict[str, str], cwd: Path = ROOT) -> None:
     print("  $ " + " ".join(cmd), flush=True)
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
+
+
+def _prepare_compatible_macos_sdk(env: dict[str, str]) -> Path:
+    sdk_path = Path(
+        subprocess.run(
+            ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        ).stdout.strip()
+    ).resolve()
+    settings_path = sdk_path / "SDKSettings.plist"
+    with settings_path.open("rb") as stream:
+        settings = plistlib.load(stream)
+    target = settings["SupportedTargets"]["macosx"]
+    if tuple(map(int, target["MinimumDeploymentTarget"].split("."))) <= tuple(
+        map(int, MACOS_DEPLOYMENT_TARGET.split("."))
+    ):
+        return sdk_path
+
+    sdk_version = settings.get("Version", "unknown")
+    compatible_sdk = CACHE / f"MacOSX{sdk_version}-min-{MACOS_DEPLOYMENT_TARGET}.sdk"
+    if not compatible_sdk.is_dir():
+        print(
+            f"  Preparing local macOS {MACOS_DEPLOYMENT_TARGET} SDK metadata from {sdk_path}",
+            flush=True,
+        )
+        run(["ditto", str(sdk_path), str(compatible_sdk)], env)
+
+    for filename in ("SDKSettings.plist", "SDKSettings.json"):
+        destination = compatible_sdk / filename
+        if filename.endswith(".plist"):
+            with destination.open("rb") as stream:
+                data = plistlib.load(stream)
+        else:
+            data = json.loads(destination.read_text(encoding="utf-8"))
+        macos = data["SupportedTargets"]["macosx"]
+        macos["MinimumDeploymentTarget"] = MACOS_DEPLOYMENT_TARGET
+        valid_targets = macos.get("ValidDeploymentTargets", [])
+        macos["ValidDeploymentTargets"] = [
+            MACOS_DEPLOYMENT_TARGET,
+            *(value for value in valid_targets if value != MACOS_DEPLOYMENT_TARGET),
+        ]
+        if filename.endswith(".plist"):
+            with destination.open("wb") as stream:
+                plistlib.dump(data, stream)
+        else:
+            destination.write_text(
+                json.dumps(data, ensure_ascii=True, separators=(",", ":")),
+                encoding="utf-8",
+            )
+    return compatible_sdk
+
+
+def _patch_flutter_lipo_verification(flutter: str, env: dict[str, str]) -> bool:
+    """Make Flutter 3.35 compatible with Xcode's single-arch lipo check."""
+    flutter_path = Path(flutter).resolve()
+    flutter_root = flutter_path.parent.parent
+    target = (
+        flutter_root
+        / "packages"
+        / "flutter_tools"
+        / "lib"
+        / "src"
+        / "build_system"
+        / "targets"
+        / "darwin.dart"
+    )
+    if not target.is_file():
+        return False
+
+    source = target.read_text(encoding="utf-8")
+    old = """    final ProcessResult verifyResult = await environment.processManager.run(<String>[
+      'lipo',
+      frameworkBinaryPath,
+      '-verify_arch',
+      ...archList,
+    ]);
+
+    if (verifyResult.exitCode != 0) {
+"""
+    new = """    var missingArchitecture = false;
+    for (final String arch in archList) {
+      final ProcessResult verifyResult = await environment.processManager.run(<String>[
+        'lipo',
+        frameworkBinaryPath,
+        '-verify_arch',
+        arch,
+      ]);
+      if (verifyResult.exitCode != 0) {
+        missingArchitecture = true;
+        break;
+      }
+    }
+
+    if (missingArchitecture) {
+"""
+    if old not in source:
+        return False
+
+    print("  Patching Flutter lipo verification for current Xcode", flush=True)
+    target.write_text(source.replace(old, new, 1), encoding="utf-8")
+    # Flutter rebuilds flutter_tools.snapshot when this package timestamp changes.
+    pubspec = flutter_root / "packages" / "flutter_tools" / "pubspec.yaml"
+    pubspec.touch()
+    run([flutter, "--version"], env)
+    return True
 
 
 def download(url: str, target: Path) -> None:
@@ -95,10 +208,51 @@ def download(url: str, target: Path) -> None:
                 raise
 
 
+def _validate_tar_members(bundle: tarfile.TarFile, target: Path) -> None:
+    """Backport the path checks from Python 3.12's tar data filter."""
+    target_root = target.resolve()
+    symlink_paths: set[PurePosixPath] = set()
+    members = bundle.getmembers()
+
+    for member in members:
+        member_path = PurePosixPath(member.name)
+        if member_path.is_absolute() or ".." in member_path.parts:
+            raise RuntimeError(f"Unsafe path in archive: {member.name}")
+        if member.ischr() or member.isblk() or member.isfifo():
+            raise RuntimeError(f"Unsupported special file in archive: {member.name}")
+        if any(parent in symlink_paths for parent in member_path.parents):
+            raise RuntimeError(f"Archive path traverses a symlink: {member.name}")
+
+        destination = (target_root / Path(*member_path.parts)).resolve()
+        if os.path.commonpath((target_root, destination)) != str(target_root):
+            raise RuntimeError(f"Unsafe path in archive: {member.name}")
+
+        if member.issym() or member.islnk():
+            link_path = PurePosixPath(member.linkname)
+            if link_path.is_absolute():
+                raise RuntimeError(f"Unsafe link in archive: {member.name}")
+            link_base = member_path.parent if member.issym() else PurePosixPath()
+            link_parts = (link_base / link_path).parts
+            depth = 0
+            for part in link_parts:
+                if part == "..":
+                    depth -= 1
+                elif part not in ("", "."):
+                    depth += 1
+                if depth < 0:
+                    raise RuntimeError(f"Unsafe link in archive: {member.name}")
+            if member.issym():
+                symlink_paths.add(member_path)
+
+
 def extract(archive: Path, target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive) as bundle:
-        bundle.extractall(target, filter="data")
+        try:
+            bundle.extractall(target, filter="data")
+        except TypeError:
+            _validate_tar_members(bundle, target)
+            bundle.extractall(target)
 
 
 def sha256(path: Path) -> str:
@@ -142,6 +296,37 @@ def _download_pillow_intel_wheel(version: str, target_dir: Path) -> Path:
     return target
 
 
+def _download_numpy_wheel(arch: str, target_dir: Path) -> Path:
+    platform_suffix = {
+        "arm64": "macosx_11_0_arm64.whl",
+        "x86_64": "macosx_10_13_x86_64.whl",
+    }[arch]
+    metadata_url = f"https://pypi.org/pypi/numpy/{NUMPY_VERSION}/json"
+    request = urllib.request.Request(
+        metadata_url, headers={"User-Agent": "ipod-macos-builder"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        metadata = json.load(response)
+    candidates = [
+        item
+        for item in metadata.get("urls", [])
+        if item.get("packagetype") == "bdist_wheel"
+        and item.get("filename", "").startswith(
+            f"numpy-{NUMPY_VERSION}-cp313-cp313-"
+        )
+        and item.get("filename", "").endswith(platform_suffix)
+    ]
+    if len(candidates) != 1:
+        raise RuntimeError(
+            f"Expected one NumPy {NUMPY_VERSION} CPython 3.13 {arch} wheel, "
+            f"found {len(candidates)}."
+        )
+    candidate = candidates[0]
+    target = target_dir / candidate["filename"]
+    checked_download(candidate["url"], target, candidate["digests"]["sha256"])
+    return target
+
+
 def extract_source(archive: Path, target: Path, top_level: str) -> None:
     if target.is_dir():
         return
@@ -161,6 +346,31 @@ def _binary_arches(path: Path, env: dict[str, str]) -> set[str]:
         capture_output=True, text=True,
     )
     return set(result.stdout.split())
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(part) for part in value.split("."))
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid macOS deployment version: {value}") from exc
+
+
+def _binary_macos_min_versions(path: Path, env: dict[str, str]) -> list[str]:
+    result = subprocess.run(
+        ["xcrun", "vtool", "-show-build", str(path)],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    versions = [
+        line.split()[1]
+        for line in result.stdout.splitlines()
+        if line.strip().startswith("minos ")
+    ]
+    if not versions:
+        raise RuntimeError(f"No macOS deployment target found in {path}.")
+    return versions
 
 
 def _is_macho(path: Path) -> bool:
@@ -239,6 +449,146 @@ def _merge_python_private_dylibs(bundle: Path, env: dict[str, str]) -> None:
             shutil.copy2(target, alias)
 
 
+def _extract_numpy_wheel(arch: str) -> Path:
+    wheel_cache = CACHE / "numpy-wheels" / NUMPY_VERSION
+    wheel_cache.mkdir(parents=True, exist_ok=True)
+    platform_suffix = {
+        "arm64": "macosx_11_0_arm64.whl",
+        "x86_64": "macosx_10_13_x86_64.whl",
+    }[arch]
+    wheels = sorted(
+        wheel_cache.glob(
+            f"numpy-{NUMPY_VERSION}-cp313-cp313-{platform_suffix}"
+        )
+    )
+    if not wheels:
+        wheels = [_download_numpy_wheel(arch, wheel_cache)]
+    if len(wheels) != 1:
+        raise RuntimeError(
+            f"Expected one NumPy {NUMPY_VERSION} {arch} wheel, found {len(wheels)}."
+        )
+
+    extracted = wheel_cache / arch
+    marker = extracted / ".complete"
+    if not marker.is_file() or marker.read_text().strip() != sha256(wheels[0]):
+        shutil.rmtree(extracted, ignore_errors=True)
+        extracted.mkdir(parents=True)
+        with zipfile.ZipFile(wheels[0]) as archive:
+            archive.extractall(extracted)
+        marker.write_text(sha256(wheels[0]) + "\n")
+    return extracted
+
+
+def _install_compatible_numpy(
+    site_packages: Path, arch: str, env: dict[str, str]
+) -> None:
+    slices = [arch] if arch != "universal" else ["arm64", "x86_64"]
+    extracted = {item: _extract_numpy_wheel(item) for item in slices}
+    base_arch = slices[0]
+
+    for existing in site_packages.glob("numpy*"):
+        if existing.is_dir() and not existing.is_symlink():
+            shutil.rmtree(existing)
+        else:
+            existing.unlink(missing_ok=True)
+    shutil.copytree(extracted[base_arch] / "numpy", site_packages / "numpy")
+    shutil.copytree(
+        extracted[base_arch] / f"numpy-{NUMPY_VERSION}.dist-info",
+        site_packages / f"numpy-{NUMPY_VERSION}.dist-info",
+    )
+
+    native_files = sorted(
+        item
+        for item in (site_packages / "numpy").rglob("*")
+        if _is_macho(item)
+    )
+    if not native_files:
+        raise RuntimeError("The compatible NumPy wheel contains no Mach-O files.")
+
+    for target in native_files:
+        relative = target.relative_to(site_packages)
+        if arch == "universal":
+            intel = extracted["x86_64"] / relative
+            if not intel.is_file() or not _is_macho(intel):
+                raise RuntimeError(f"NumPy Intel wheel is missing {relative}.")
+            merged = target.with_suffix(target.suffix + ".universal")
+            run(
+                ["lipo", "-create", str(target), str(intel), "-output", str(merged)],
+                env,
+            )
+            merged.replace(target)
+        expected = set(slices)
+        actual = _binary_arches(target, env)
+        if actual != expected:
+            raise RuntimeError(
+                f"NumPy architecture verification failed for {relative}: "
+                f"expected {sorted(expected)}, found {sorted(actual)}."
+            )
+        too_new = [
+            version
+            for version in _binary_macos_min_versions(target, env)
+            if _version_tuple(version) > _version_tuple(MACOS_DEPLOYMENT_TARGET)
+        ]
+        if too_new:
+            raise RuntimeError(
+                f"NumPy file {relative} requires macOS {', '.join(too_new)}."
+            )
+    print(
+        f"  Installed NumPy {NUMPY_VERSION} for {' '.join(slices)} "
+        f"({len(native_files)} Mach-O files).",
+        flush=True,
+    )
+
+
+def _restage_serious_python_darwin(site_packages: Path, env: dict[str, str]) -> str:
+    plugin_dir = site_packages / ".pod"
+    if not plugin_dir.is_dir():
+        package_config = APP / ".dart_tool" / "package_config.json"
+        config = json.loads(package_config.read_text(encoding="utf-8"))
+        package = next(
+            (
+                item
+                for item in config.get("packages", [])
+                if item.get("name") == "serious_python_darwin"
+            ),
+            None,
+        )
+        if package is None:
+            raise RuntimeError(
+                "serious_python_darwin is missing from Dart package config."
+            )
+        root_uri = package.get("rootUri", "")
+        if root_uri.startswith("file:"):
+            plugin_root = Path(urllib.request.url2pathname(
+                urllib.parse.urlparse(root_uri).path
+            ))
+        else:
+            plugin_root = (package_config.parent / root_uri).resolve()
+        plugin_dir = plugin_root / "darwin"
+    script = plugin_dir / "prepare_spm.sh"
+    if not script.is_file():
+        raise RuntimeError(
+            "Could not locate the Serious Python Darwin staging script."
+        )
+    print("  Restaging Serious Python resources after NumPy replacement.", flush=True)
+    result = subprocess.run(
+        ["/bin/sh", str(script), "macos"],
+        cwd=plugin_dir.resolve(),
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if result.stderr:
+        print(result.stderr, file=sys.stderr, end="")
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError("Serious Python Darwin staging did not return a cache key.")
+    key = lines[-1]
+    (APP / "build" / ".serious_python_spm_key").write_text(key + "\n")
+    return key
+
+
 def _verify_bundle_architectures(
     bundle: Path, expected: set[str], env: dict[str, str]
 ) -> None:
@@ -262,6 +612,40 @@ def _verify_bundle_architectures(
         )
     print(
         f"  Verified {checked} Mach-O files for {' '.join(sorted(expected))}.",
+        flush=True,
+    )
+
+
+def _verify_bundle_deployment_target(
+    bundle: Path, maximum: str, env: dict[str, str]
+) -> None:
+    checked = 0
+    maximum_tuple = _version_tuple(maximum)
+    invalid: list[str] = []
+    for item in sorted(bundle.rglob("*")):
+        if not _is_macho(item):
+            continue
+        checked += 1
+        versions = _binary_macos_min_versions(item, env)
+        too_new = sorted(
+            {version for version in versions if _version_tuple(version) > maximum_tuple},
+            key=_version_tuple,
+        )
+        if too_new:
+            invalid.append(
+                f"{item.relative_to(bundle)} ({', '.join(too_new)})"
+            )
+    if checked == 0:
+        raise RuntimeError("No Mach-O files were found in the application bundle.")
+    if invalid:
+        details = "\n  ".join(invalid[:30])
+        suffix = f"\n  ... and {len(invalid) - 30} more" if len(invalid) > 30 else ""
+        raise RuntimeError(
+            f"Application bundle contains {len(invalid)} files requiring a macOS "
+            f"version newer than {maximum}:\n  {details}{suffix}"
+        )
+    print(
+        f"  Verified {checked} Mach-O files support macOS {maximum} or earlier.",
         flush=True,
     )
 
@@ -303,7 +687,9 @@ def _prepare_media_sources() -> tuple[Path, Path, Path, Path]:
 def _build_ffmpeg_slice(
     arch: str, ffmpeg_source: Path, lame_source: Path, env: dict[str, str]
 ) -> Path:
-    build_root = CACHE / "ffmpeg-build" / arch
+    # Deployment target is part of the cache identity. Reusing a binary built
+    # for a newer target would make Info.plist claim support the bundle lacks.
+    build_root = CACHE / "ffmpeg-build" / f"macos-{MACOS_DEPLOYMENT_TARGET}" / arch
     lame_build = build_root / "lame"
     lame_install = lame_build / "install"
     lame_library = lame_install / "lib" / "libmp3lame.a"
@@ -531,6 +917,9 @@ def main() -> int:
     arch = args.arch
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
+    # Flutter 3.35 calls `lipo -verify_arch` with all requested architectures,
+    # while current Xcode accepts exactly one architecture per invocation.
+    env["PATH"] = f"{ROOT / 'tools' / 'macos-bin'}:{env.get('PATH', '')}"
     env.update({
         "SERIOUS_PYTHON_VERSION": PYTHON_VERSION,
         "SERIOUS_PYTHON_SITE_PACKAGES": str(APP / "build" / "site-packages"),
@@ -549,6 +938,7 @@ def main() -> int:
     dart = shutil.which("dart")
     if not flutter or not dart:
         parser.error("Flutter and Dart must be on PATH.")
+    _patch_flutter_lipo_verification(flutter, env)
     # Xcode ships a Python 3.9 that lacks tomllib, while the source assembly
     # step requires Python 3.11+. Prefer an explicit modern interpreter even
     # when the caller's PATH resolves to Apple's system Python.
@@ -559,6 +949,15 @@ def main() -> int:
     )
     if build_python is None:
         parser.error("Python 3.11 or newer is required to build the macOS release.")
+    compatible_sdk = _prepare_compatible_macos_sdk(env)
+    xcode_config = CACHE / "macos-release.xcconfig"
+    xcode_config.write_text(
+        f"SDKROOT = {compatible_sdk}\n"
+        f"MACOSX_DEPLOYMENT_TARGET = {MACOS_DEPLOYMENT_TARGET}\n"
+        "__DIAGNOSE_INVALID_DEPLOYMENT_TARGET_AS_ERROR = NO\n",
+        encoding="utf-8",
+    )
+    env["XCODE_XCCONFIG_FILE"] = str(xcode_config)
     if not args.no_clean:
         run([flutter, "clean"], env, APP)
     run([flutter, "pub", "get"], env, APP)
@@ -570,7 +969,9 @@ def main() -> int:
         package_cmd.extend(["--arch", arch])
     package_cmd.extend(["-r", "-r", "-r", str(python_app / "requirements.txt")])
     run(package_cmd, env, APP)
-    env["SP_NATIVE_SET"] = (APP / "build" / ".serious_python_spm_key").read_text().strip()
+    site_packages = APP / "build" / "site-packages"
+    _install_compatible_numpy(site_packages, arch, env)
+    env["SP_NATIVE_SET"] = _restage_serious_python_darwin(site_packages, env)
     node = bundle_node(arch, env)
     run([flutter, "build", "macos", "--release"], env, APP)
     bundle = APP / "build" / "macos" / "Build" / "Products" / "Release" / PRODUCT
@@ -592,6 +993,7 @@ def main() -> int:
     )
     expected_arches = {"arm64", "x86_64"} if arch == "universal" else {arch}
     _verify_bundle_architectures(bundle, expected_arches, env)
+    _verify_bundle_deployment_target(bundle, MACOS_DEPLOYMENT_TARGET, env)
     sign_bundle(bundle, env)
     archive = package_zip(bundle, arch, env)
     print(f"\nBuilt for {arch}: {bundle}", flush=True)

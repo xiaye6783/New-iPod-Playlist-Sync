@@ -12,10 +12,13 @@ import 'package:ipod_manager/api/models.dart';
 import 'package:ipod_manager/theme.dart';
 
 void main() {
-  test('主题用微软雅黑，不用默认字体', () {
+  test('主题使用当前平台系统字体并提供五语 CJK 回退', () {
     final theme = buildTheme();
     expect(theme.textTheme.bodyMedium?.fontFamily, kFontFamily);
-    expect(kFontFamily, 'Microsoft YaHei');
+    expect(kFontFallback, contains('Microsoft YaHei'));
+    expect(kFontFallback, contains('Microsoft JhengHei UI'));
+    expect(kFontFallback, contains('Hiragino Sans'));
+    expect(kFontFallback, contains('Malgun Gothic'));
   });
 
   testWidgets('状态条在拿不到数据时也不崩，显示"读取中"', (tester) async {
@@ -81,36 +84,39 @@ void main() {
       expect(info.editableFields, isEmpty);
     });
 
-    test('状态条的摘要文案', () {
+    test('状态条保留稳定原始字段', () {
       final ipod = IpodStatus.fromJson(<String, dynamic>{
         'connected': true,
         'name': '我的iPod',
         'tracks': 3,
         'free_text': '79.6 GB',
       });
-      expect(ipod.summary, '我的iPod · 3 首 · 剩余 79.6 GB');
+      expect(ipod.name, '我的iPod');
+      expect(ipod.tracks, 3);
+      expect(ipod.freeText, '79.6 GB');
 
       final detecting = IpodStatus.fromJson(<String, dynamic>{
         'detecting': true,
       });
-      expect(detecting.summary, '正在检测…');
+      expect(detecting.detecting, isTrue);
 
       final offline = IpodStatus.fromJson(<String, dynamic>{
         'connected': false,
       });
-      expect(offline.summary, '未连接');
+      expect(offline.connected, isFalse);
     });
 
-    test('账号摘要', () {
+    test('账号保留稳定原始字段', () {
       final vip = AccountStatus.fromJson(<String, dynamic>{
         'logged_in': true,
         'nickname': '1_***232',
         'vip': true,
       });
-      expect(vip.summary, '1_***232（VIP）');
+      expect(vip.nickname, '1_***232');
+      expect(vip.vip, isTrue);
 
       final guest = AccountStatus.fromJson(<String, dynamic>{});
-      expect(guest.summary, '未登录');
+      expect(guest.loggedIn, isFalse);
     });
   });
 }

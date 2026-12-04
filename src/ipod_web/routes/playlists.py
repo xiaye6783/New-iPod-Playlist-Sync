@@ -62,6 +62,71 @@ class DownloadRequest(BaseModel):
     song_ids: list[int] | None = None
 
 
+def play_url_result(ctx: WebContext, playlist_id: int, song_id: int) -> dict[str, Any]:
+    source = _source_of(ctx, playlist_id)
+    tracks = _tracks_of(ctx, playlist_id, source)
+    if not any(track.id == song_id for track in tracks):
+        raise HTTPException(status_code=404, detail="这首歌不在当前歌单中，请刷新后重试。")
+
+    account = ctx.store.active_account()
+    if account is None:
+        raise HTTPException(
+            status_code=401,
+            detail=f"还没有登录{ctx.platform_name}账号，请先到“账号”菜单登录。",
+        )
+
+    quality = ctx.get_setting("quality")
+    job = ctx.jobs.submit(
+        "play_url",
+        f"获取「{source.name}」在线播放地址",
+        lambda handle: _load_play_url(ctx, handle, song_id, quality),
+    )
+    if not _wait_job(job, LOAD_WAIT):
+        raise HTTPException(status_code=409, detail="播放请求正在排队，请稍后重试。")
+    if job.state == "failed":
+        raise HTTPException(status_code=502, detail=job.error or "获取播放地址失败。")
+    return job.result
+
+
+def _load_play_url(
+    ctx: WebContext, handle: Any, song_id: int, quality: str
+) -> dict[str, Any]:
+    handle.log(f"按 {quality} 音质获取歌曲 {song_id} 的完整播放地址…")
+    account = ctx.store.active_account()
+    cookie = account.cookie if account is not None else ""
+    client = ctx.client()
+    # QQ 客户端按请求创建，不能依赖上一次读取歌单时实例内的临时字典。
+    # 歌单缓存中的 Song 会携带 VKey 所需的平台元数据，在这里恢复即可。
+    remember_song = getattr(client, "remember_song", None)
+    if remember_song is not None:
+        for tracks in (getattr(ctx, "_tracks", {}),):
+            for _at, songs in tracks.values():
+                song = next((item for item in songs if item.id == song_id), None)
+                if song is not None:
+                    remember_song(song)
+                    break
+            else:
+                continue
+            break
+    result = client.song_url(song_id, quality, cookie=cookie)
+    if not result.available:
+        reason = result.unavailable_reason
+        if result.trial:
+            reason = "当前账号只能获取试听片段，无法在线播放完整歌曲。"
+        raise RuntimeError(
+            reason
+            or f"当前{ctx.platform_name}账号没有这首歌的完整播放权限，可能需要会员或购买。"
+        )
+    return {
+        "song_id": song_id,
+        "url": result.url,
+        "quality": result.level or quality,
+        "bitrate": result.bitrate,
+        "size": result.size,
+        "platform": ctx.platform_name,
+    }
+
+
 def _only_ids(song_ids: list[int] | None) -> set[int] | None:
     """把界面传来的选中集转成 `only_ids`。
 
@@ -339,6 +404,16 @@ def playlist_ids(
         )
     ]
     return {"playlist": source.name, "status": status, "ids": ids, "count": len(ids)}
+
+
+@router.get("/{playlist_id}/songs/{song_id}/play-url")
+def playlist_play_url(
+    playlist_id: int,
+    song_id: int,
+    ctx: WebContext = Depends(get_ctx),
+) -> dict[str, Any]:
+    """返回当前账号有权访问的完整歌曲地址，供桌面端在线播放。"""
+    return play_url_result(ctx, playlist_id, song_id)
 
 
 def _tracks_of(ctx: WebContext, playlist_id: int, source: SyncSource) -> list[Any]:

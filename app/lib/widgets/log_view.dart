@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 
 import '../api/models.dart';
 import '../theme.dart';
+import 'common.dart';
 
 /// 一次拉取。[since] 是游标（上次拿到的最大 seq）。
 typedef LogFetcher = Future<LogPage> Function({int since});
@@ -163,7 +164,7 @@ class LogViewState extends State<LogView> {
       children: <Widget>[
         Row(
           children: <Widget>[
-            Text(
+            AppText(
               '${_lines.length} 行',
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
@@ -184,7 +185,7 @@ class LogViewState extends State<LogView> {
             if (!_atBottom)
               TextButton.icon(
                 icon: const Icon(Icons.arrow_downward, size: 15),
-                label: const Text('回到底部'),
+                label: const AppText('回到底部'),
                 onPressed: () {
                   setState(() => _autoScroll = true);
                   _jumpToBottom();
@@ -193,14 +194,14 @@ class LogViewState extends State<LogView> {
             if (widget.onClear != null)
               TextButton.icon(
                 icon: const Icon(Icons.delete_outline, size: 15),
-                label: const Text('清空'),
+                label: const AppText('清空'),
                 onPressed: _lines.isEmpty ? null : _clear,
               ),
           ],
         ),
         const SizedBox(height: 6),
         if (_error != null) ...<Widget>[
-          Text(
+          AppText(
             '读取日志失败：$_error',
             style: const TextStyle(fontSize: 12, color: StatusColors.error),
           ),
@@ -215,7 +216,7 @@ class LogViewState extends State<LogView> {
           ),
           padding: const EdgeInsets.all(10),
           child: lines.isEmpty
-              ? Text(
+              ? AppText(
                   _errorsOnly && _lines.isNotEmpty
                       ? '（没有错误日志）'
                       : widget.emptyText,
@@ -277,7 +278,7 @@ class _Toggle extends StatelessWidget {
                   : Theme.of(context).colorScheme.outline,
             ),
             const SizedBox(width: 4),
-            Text(label, style: const TextStyle(fontSize: 12.5)),
+            AppText(label, style: const TextStyle(fontSize: 12.5)),
           ],
         ),
       ),

@@ -249,7 +249,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byTooltip('应用图标'), findsNothing);
-      expect(find.text('0.4.0'), findsOneWidget);
+      expect(find.text('0.4.1'), findsOneWidget);
     });
 
     testWidgets('每阶段点击八次分别开始和停止音频', (tester) async {

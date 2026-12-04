@@ -6,7 +6,63 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../l10n/app_localizations.dart';
 import '../theme.dart';
+
+/// Text for application-owned UI copy. Known legacy phrases are translated at
+/// render time; arbitrary user content passes through unchanged.
+class AppText extends StatelessWidget {
+  const AppText(
+    this.data, {
+    super.key,
+    this.style,
+    this.strutStyle,
+    this.textAlign,
+    this.textDirection,
+    this.locale,
+    this.softWrap,
+    this.overflow,
+    this.textScaler,
+    this.maxLines,
+    this.semanticsLabel,
+    this.textWidthBasis,
+    this.textHeightBehavior,
+    this.selectionColor,
+  });
+
+  final String data;
+  final TextStyle? style;
+  final StrutStyle? strutStyle;
+  final TextAlign? textAlign;
+  final TextDirection? textDirection;
+  final Locale? locale;
+  final bool? softWrap;
+  final TextOverflow? overflow;
+  final TextScaler? textScaler;
+  final int? maxLines;
+  final String? semanticsLabel;
+  final TextWidthBasis? textWidthBasis;
+  final TextHeightBehavior? textHeightBehavior;
+  final Color? selectionColor;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    context.ui(data),
+    style: style,
+    strutStyle: strutStyle,
+    textAlign: textAlign,
+    textDirection: textDirection,
+    locale: locale,
+    softWrap: softWrap,
+    overflow: overflow,
+    textScaler: textScaler,
+    maxLines: maxLines,
+    semanticsLabel: semanticsLabel,
+    textWidthBasis: textWidthBasis,
+    textHeightBehavior: textHeightBehavior,
+    selectionColor: selectionColor,
+  );
+}
 
 /// 分组标题，右侧可挂一个操作按钮。
 class SectionTitle extends StatelessWidget {
@@ -34,7 +90,7 @@ class SectionTitle extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  title,
+                  context.ui(title),
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
@@ -43,7 +99,7 @@ class SectionTitle extends StatelessWidget {
                 if (subtitle != null) ...<Widget>[
                   const SizedBox(height: 3),
                   Text(
-                    subtitle!,
+                    context.ui(subtitle!),
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurfaceVariant,
@@ -100,7 +156,7 @@ class InfoCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          title!,
+                          context.ui(title!),
                           style: const TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,
@@ -109,7 +165,7 @@ class InfoCard extends StatelessWidget {
                         if (subtitle != null) ...<Widget>[
                           const SizedBox(height: 3),
                           Text(
-                            subtitle!,
+                            context.ui(subtitle!),
                             style: TextStyle(
                               fontSize: 11.5,
                               color: scheme.onSurfaceVariant,
@@ -167,7 +223,7 @@ class InfoRow extends StatelessWidget {
         SizedBox(
           width: 130,
           child: Text(
-            label,
+            context.ui(label),
             style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
           ),
         ),
@@ -180,7 +236,7 @@ class InfoRow extends StatelessWidget {
         ?trailing,
         if (editable)
           Tooltip(
-            message: note ?? '可修改',
+            message: context.ui(note ?? '可修改'),
             child: const Padding(
               padding: EdgeInsets.only(left: 6),
               child: Icon(
@@ -192,7 +248,7 @@ class InfoRow extends StatelessWidget {
           )
         else if (note != null)
           Tooltip(
-            message: note!,
+            message: context.ui(note!),
             child: Padding(
               padding: const EdgeInsets.only(left: 6),
               child: Icon(Icons.lock_outline, size: 14, color: scheme.outline),
@@ -220,7 +276,7 @@ class Stat extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Text(
-          label,
+          context.ui(label),
           style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 3),
@@ -228,7 +284,7 @@ class Stat extends StatelessWidget {
           TextSpan(
             children: <InlineSpan>[
               TextSpan(
-                text: value,
+                text: context.ui(value),
                 style: TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w600,
@@ -237,7 +293,7 @@ class Stat extends StatelessWidget {
               ),
               if (unit.isNotEmpty)
                 TextSpan(
-                  text: ' $unit',
+                  text: unit.isEmpty ? '' : ' ${context.ui(unit)}',
                   style: TextStyle(
                     fontSize: 12,
                     color: scheme.onSurfaceVariant,
@@ -260,6 +316,7 @@ class Notice extends StatelessWidget {
     this.title,
     this.color,
     this.action,
+    this.alreadyLocalized = false,
   });
 
   final IconData icon;
@@ -267,6 +324,10 @@ class Notice extends StatelessWidget {
   final String? title;
   final Color? color;
   final Widget? action;
+
+  /// Set when [title] and [text] already came from keyed localization.
+  /// Backend and legacy Chinese messages keep the default translation path.
+  final bool alreadyLocalized;
 
   @override
   Widget build(BuildContext context) {
@@ -286,7 +347,7 @@ class Notice extends StatelessWidget {
                 children: <Widget>[
                   if (title != null) ...<Widget>[
                     Text(
-                      title!,
+                      alreadyLocalized ? title! : context.ui(title!),
                       style: const TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
@@ -295,7 +356,7 @@ class Notice extends StatelessWidget {
                     const SizedBox(height: 4),
                   ],
                   Text(
-                    text,
+                    alreadyLocalized ? text : context.ui(text),
                     style: TextStyle(fontSize: 12.5, height: 1.5, color: tone),
                   ),
                 ],
@@ -325,7 +386,7 @@ class LoadingLine extends StatelessWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         ),
         const SizedBox(width: 10),
-        Text(text, style: const TextStyle(fontSize: 13)),
+        Text(context.ui(text), style: const TextStyle(fontSize: 13)),
       ],
     );
   }
@@ -360,10 +421,16 @@ Color statusColor(String status) => switch (status) {
 
 /// 状态徽章。
 class StatusBadge extends StatelessWidget {
-  const StatusBadge(this.text, {super.key, required this.status});
+  const StatusBadge(
+    this.text, {
+    super.key,
+    required this.status,
+    this.alreadyLocalized = false,
+  });
 
   final String text;
   final String status;
+  final bool alreadyLocalized;
 
   @override
   Widget build(BuildContext context) {
@@ -376,7 +443,7 @@ class StatusBadge extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
       child: Text(
-        text,
+        alreadyLocalized ? text : context.ui(text),
         style: TextStyle(fontSize: 11.5, color: color, height: 1.3),
       ),
     );

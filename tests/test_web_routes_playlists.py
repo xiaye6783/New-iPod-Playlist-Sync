@@ -144,6 +144,110 @@ class TestPlaylistList:
         web_ctx.jobs.wait_idle(10)
 
 
+class TestPlaylistPlayback:
+    def _prime(self, web_client, web_ctx, fake, patch_clients) -> None:
+        patch_clients(web_ctx, fake)
+        web_client.get("/api/playlists")
+        web_client.get("/api/playlists/100/songs")
+
+    def test_returns_full_track_url_through_job_queue(
+        self, web_ctx, web_client, fake_with_playlists, patch_clients
+    ) -> None:
+        self._prime(web_client, web_ctx, fake_with_playlists, patch_clients)
+
+        response = web_client.get("/api/playlists/100/songs/1000/play-url")
+
+        assert response.status_code == 200
+        assert response.json()["url"] == "https://cdn.example.test/full.mp3"
+        assert fake_with_playlists.play_cookies == ["cookie-1"]
+        assert fake_with_playlists.threads[-1].startswith("ipod-job")
+
+    def test_rejects_song_outside_playlist(
+        self, web_ctx, web_client, fake_with_playlists, patch_clients
+    ) -> None:
+        self._prime(web_client, web_ctx, fake_with_playlists, patch_clients)
+
+        response = web_client.get("/api/playlists/100/songs/9999/play-url")
+
+        assert response.status_code == 404
+        assert fake_with_playlists.play_cookies == []
+
+    def test_requires_active_account(
+        self, web_ctx, web_client, web_store, fake_with_playlists, patch_clients
+    ) -> None:
+        self._prime(web_client, web_ctx, fake_with_playlists, patch_clients)
+        web_store.set_active_uid(None)
+        web_store.remove_account(1)
+
+        response = web_client.get("/api/playlists/100/songs/1000/play-url")
+
+        assert response.status_code == 401
+        assert "登录" in response.json()["detail"]
+
+    def test_rejects_trial_url(
+        self, web_ctx, web_client, fake_with_playlists, patch_clients
+    ) -> None:
+        fake_with_playlists.play_trial = True
+        self._prime(web_client, web_ctx, fake_with_playlists, patch_clients)
+
+        response = web_client.get("/api/playlists/100/songs/1000/play-url")
+
+        assert response.status_code == 502
+        assert "试听片段" in response.json()["detail"]
+
+    def test_qq_uses_qq_account_cookie(
+        self, web_ctx, web_client, fake_with_playlists, monkeypatch
+    ) -> None:
+        web_ctx.qq_store.save_account(2, "qq-cookie", nickname="QQ 测试号")
+        web_ctx.qq_store.set_active_uid(2)
+        monkeypatch.setattr(web_ctx, "qq_client", lambda: fake_with_playlists)
+        qq = web_ctx.qq_context()
+        qq.set_playlists(
+            [{"id": 100, "name": "QQ 歌单", "track_count": 5, "liked": False}]
+        )
+        qq.set_tracks(100, fake_with_playlists.tracks[100])
+
+        response = web_client.get("/api/qqmusic/playlists/100/songs/1000/play-url")
+
+        assert response.status_code == 200
+        assert fake_with_playlists.play_cookies == ["qq-cookie"]
+
+    def test_qq_restores_cached_vkey_metadata_on_a_fresh_client(
+        self, web_ctx, web_client, fake_with_playlists, monkeypatch, make_song
+    ) -> None:
+        """播放客户端是新实例时，也要从歌单缓存恢复 QQ VKey 元数据。"""
+        web_ctx.qq_store.save_account(2, "qq-cookie", nickname="QQ 测试号")
+        web_ctx.qq_store.set_active_uid(2)
+        qq = web_ctx.qq_context()
+        qq.set_playlists(
+            [{"id": 100, "name": "QQ 歌单", "track_count": 1, "liked": False}]
+        )
+        cached = make_song(1000, "缓存歌曲")
+        cached.source_mid = "song-mid"
+        cached.source_media_mid = "media-mid"
+        cached.source_type = 7
+        qq.set_tracks(100, [cached])
+
+        remembered = []
+        original_song_url = fake_with_playlists.song_url
+
+        def remember_song(song):
+            remembered.append(song)
+
+        def song_url(song_id, level="exhigh", cookie=""):
+            assert remembered and remembered[0].source_media_mid == "media-mid"
+            return original_song_url(song_id, level, cookie)
+
+        fake_with_playlists.remember_song = remember_song
+        fake_with_playlists.song_url = song_url
+        monkeypatch.setattr(web_ctx, "qq_client", lambda: fake_with_playlists)
+
+        response = web_client.get("/api/qqmusic/playlists/100/songs/1000/play-url")
+
+        assert response.status_code == 200
+        assert [song.id for song in remembered] == [1000]
+
+
 
 def cache_song(store, cache_dir: Path, song_id: int, name: str = "") -> Path:
     """记一条下载记录，**并把文件真的建出来**。

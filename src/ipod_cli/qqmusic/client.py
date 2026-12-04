@@ -209,6 +209,19 @@ class QQMusicClient:
             cover_url=raw.cover_url(500),
             duration_ms=raw.interval * 1000,
             track_no=raw.index_album,
+            source_mid=raw.mid,
+            source_media_mid=media_mid,
+            source_type=raw.type,
+        )
+
+    def remember_song(self, song: Song) -> None:
+        """Restore QQ VKey metadata carried by a cached playlist song."""
+        if not song.source_mid:
+            return
+        self._song_files[song.id] = (
+            song.source_mid,
+            song.source_media_mid or song.source_mid,
+            song.source_type,
         )
 
     def song_url(self, song_id: int, level: str = "exhigh", cookie: str = "") -> SongUrl:

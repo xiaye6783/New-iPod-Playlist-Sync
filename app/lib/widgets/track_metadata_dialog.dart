@@ -4,8 +4,11 @@ import 'dart:io';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
+import '../l10n/app_localizations.dart';
+
 import '../api/client.dart';
 import '../services/file_picker.dart';
+import 'common.dart';
 
 class TrackMetadataDialog extends StatefulWidget {
   const TrackMetadataDialog({
@@ -69,8 +72,9 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: AppText(error.toString())));
       }
     }
   }
@@ -89,8 +93,9 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: AppText(error.toString())));
         setState(() => _saving = false);
       }
     }
@@ -98,7 +103,7 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('编辑歌曲'),
+    title: const AppText('编辑歌曲'),
     content: SizedBox(
       width: 600,
       child: SingleChildScrollView(
@@ -131,26 +136,28 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
                       }
                     },
                     icon: const Icon(Icons.image_outlined),
-                    label: Text(_cover.isEmpty ? '更换封面' : '已选择新封面'),
+                    label: AppText(_cover.isEmpty ? '更换封面' : '已选择新封面'),
                   ),
                 ),
               ],
             ),
             TextField(
               controller: _title,
-              decoration: const InputDecoration(labelText: '歌名'),
+              decoration: InputDecoration(labelText: context.ui('歌名')),
             ),
             TextField(
               controller: _artist,
-              decoration: const InputDecoration(labelText: '艺人'),
+              decoration: InputDecoration(labelText: context.ui('艺人')),
             ),
             TextField(
               controller: _album,
-              decoration: const InputDecoration(labelText: '专辑'),
+              decoration: InputDecoration(labelText: context.ui('专辑')),
             ),
             TextField(
               controller: _date,
-              decoration: const InputDecoration(labelText: '发行日期（YYYY-MM-DD）'),
+              decoration: InputDecoration(
+                labelText: context.ui('发行日期（YYYY-MM-DD）'),
+              ),
             ),
             const SizedBox(height: 8),
             DropTarget(
@@ -167,8 +174,8 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
                 controller: _lyrics,
                 minLines: 6,
                 maxLines: 12,
-                decoration: const InputDecoration(
-                  labelText: '歌词（可拖入 .lrc 文件）',
+                decoration: InputDecoration(
+                  labelText: context.ui('歌词（可拖入 .lrc 文件）'),
                   alignLabelWithHint: true,
                   border: OutlineInputBorder(),
                 ),
@@ -187,11 +194,11 @@ class _TrackMetadataDialogState extends State<TrackMetadataDialog> {
     actions: [
       TextButton(
         onPressed: _saving ? null : () => Navigator.pop(context),
-        child: const Text('取消'),
+        child: const AppText('取消'),
       ),
       FilledButton(
         onPressed: _saving ? null : _save,
-        child: Text(_saving ? '保存中…' : '保存'),
+        child: AppText(_saving ? '保存中…' : '保存'),
       ),
     ],
   );
@@ -202,5 +209,5 @@ class NoticeText extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) =>
-      Text(text, style: Theme.of(context).textTheme.bodySmall);
+      AppText(text, style: Theme.of(context).textTheme.bodySmall);
 }

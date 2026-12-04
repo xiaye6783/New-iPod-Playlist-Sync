@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1041,3 +1042,70 @@ class TestStage:
         assert seen["eta"] < 300, (
             f"剩余时间算成了 {seen['eta']:.0f} 秒——拿整个作业的耗时算的"
         )
+def test_job_localization_metadata_is_exposed_and_persisted(tmp_path) -> None:
+    history = tmp_path / "jobs.jsonl"
+    first = JobManager(history_path=history)
+
+    def body(handle):
+        handle.stage("写入 iPod", 3)
+        return {"ok": True}
+
+    job = first.submit(
+        "import",
+        "导入 3 个文件",
+        body,
+        title_key="jobTitleImportFiles",
+        title_args={"count": 3},
+    )
+    assert first.wait_idle(3)
+    payload = job.to_dict()
+    assert payload["title_key"] == "jobTitleImportFiles"
+    assert payload["title_args"] == {"count": 3}
+    assert payload["stage_key"] == "jobStageWriteIpod"
+
+    restored = JobManager(history_path=history).list_jobs()[0]
+    assert restored.title_key == "jobTitleImportFiles"
+    assert restored.title_args == {"count": 3}
+    assert restored.stage_key == "jobStageWriteIpod"
+
+
+def test_old_job_record_without_localization_metadata_still_loads(tmp_path) -> None:
+    history = tmp_path / "jobs.jsonl"
+    history.write_text(
+        '{"id":"old","kind":"custom","title":"旧任务标题",'
+        '"state":"done","stage":"旧阶段"}\n',
+        encoding="utf-8",
+    )
+    job = JobManager(history_path=history).list_jobs()[0]
+    assert job.title == "旧任务标题"
+    assert job.title_key == ""
+    assert job.stage == "旧阶段"
+    assert job.stage_key == ""
+
+
+@pytest.mark.parametrize(
+    ("kind", "title", "expected_key", "expected_args"),
+    [
+        ("convert_media", "转换 1 个文件为 WAV", "jobTitleConvertFiles", {"count": "1", "format": "WAV"}),
+        ("convert_media", "转换 12 个文件为 MP3", "jobTitleConvertFiles", {"count": "12", "format": "MP3"}),
+        ("delete_conversions", "删除 12 个转换文件", "jobTitleDeleteConverted", {"count": "12"}),
+        ("login", "扫码登录", "jobTitleNeteaseLogin", {}),
+        ("login", "网易云音乐扫码登录", "jobTitleNeteaseLogin", {}),
+        ("qqmusic_login", "QQ 音乐扫码登录", "jobTitleQqMusicLogin", {}),
+    ],
+)
+def test_known_old_job_record_recovers_localization_metadata(
+    tmp_path, kind, title, expected_key, expected_args
+) -> None:
+    history = tmp_path / "jobs.jsonl"
+    history.write_text(
+        json.dumps({"id": "old", "kind": kind, "title": title, "state": "done"}, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )
+    job = JobManager(history_path=history).list_jobs()[0]
+    assert job.title == title
+    assert job.title_key == expected_key
+    assert job.title_args == expected_args
+
+

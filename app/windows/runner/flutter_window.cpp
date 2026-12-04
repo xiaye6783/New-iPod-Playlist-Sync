@@ -58,6 +58,21 @@ bool SendMediaCommand(const std::wstring &command) {
   return ::mciSendStringW(command.c_str(), nullptr, 0, nullptr) == 0;
 }
 
+std::wstring Utf16FromUtf8(const std::string &utf8) {
+  if (utf8.empty()) return std::wstring();
+  const int length = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                           utf8.data(), static_cast<int>(utf8.size()),
+                                           nullptr, 0);
+  if (length <= 0) return std::wstring();
+  std::wstring result(static_cast<size_t>(length), L'\0');
+  if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(),
+                            static_cast<int>(utf8.size()), result.data(),
+                            length) <= 0) {
+    return std::wstring();
+  }
+  return result;
+}
+
 } // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject &project)
@@ -199,6 +214,38 @@ bool FlutterWindow::OnCreate() {
         }
         result->Success();
       });
+
+  window_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "com.ipodplaylistsync/window",
+          &flutter::StandardMethodCodec::GetInstance());
+  window_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue> &call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() != "setTitle" || call.arguments() == nullptr) {
+          result->NotImplemented();
+          return;
+        }
+        const auto *arguments = std::get_if<flutter::EncodableMap>(call.arguments());
+        if (arguments == nullptr) {
+          result->Error("invalid_title", "The title argument is invalid.");
+          return;
+        }
+        const auto found = arguments->find(flutter::EncodableValue("title"));
+        if (found == arguments->end()) {
+          result->Error("invalid_title", "The title argument is missing.");
+          return;
+        }
+        const auto *title = std::get_if<std::string>(&found->second);
+        const std::wstring wide_title = title == nullptr ? L"" : Utf16FromUtf8(*title);
+        if (wide_title.empty() || GetHandle() == nullptr) {
+          result->Error("invalid_title", "The title is empty.");
+          return;
+        }
+        ::SetWindowTextW(GetHandle(), wide_title.c_str());
+        result->Success();
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() { this->Show(); });
@@ -221,6 +268,10 @@ void FlutterWindow::OnDestroy() {
   if (media_channel_) {
     media_channel_->SetMethodCallHandler(nullptr);
     media_channel_.reset();
+  }
+  if (window_channel_) {
+    window_channel_->SetMethodCallHandler(nullptr);
+    window_channel_.reset();
   }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

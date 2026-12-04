@@ -176,6 +176,8 @@ def _job_brief(job: Job | None) -> dict[str, Any] | None:
     return {
         "id": job.id,
         "title": job.title,
+        "title_key": job.title_key,
+        "title_args": dict(job.title_args),
         "state": job.state,
         "state_text": job.to_dict()["state_text"],
         "percent": round(job.percent, 1),

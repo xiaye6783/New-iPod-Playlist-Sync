@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../l10n/app_localizations.dart';
 import '../theme.dart';
 import 'common.dart';
 
@@ -59,7 +60,11 @@ class _JobScheduleState extends State<JobSchedule> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _logs[job.id] = <String>['（日志拉取失败：$e）']);
+      setState(
+        () => _logs[job.id] = <String>[
+          context.tr('jobLogFailed', {'error': e}),
+        ],
+      );
     } finally {
       if (mounted) setState(() => _loading.remove(job.id));
     }
@@ -71,9 +76,9 @@ class _JobScheduleState extends State<JobSchedule> {
     final scheme = Theme.of(context).colorScheme;
 
     if (jobs.isEmpty) {
-      return const Notice(
+      return Notice(
         icon: Icons.event_available_outlined,
-        text: '还没有任何作业记录。\n下过歌、同步过、导入过之后，这里会留下日程。',
+        text: context.tr('jobHistoryEmpty'),
       );
     }
 
@@ -112,12 +117,12 @@ class _JobScheduleState extends State<JobSchedule> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        job.title,
+                        context.l10n.jobTitle(job),
                         style: const TextStyle(fontSize: 13),
                         overflow: TextOverflow.ellipsis,
                       ),
-                      Text(
-                        _summary(job),
+                      AppText(
+                        _summary(context, job),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: job.state == 'failed'
@@ -127,8 +132,8 @@ class _JobScheduleState extends State<JobSchedule> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       if (job.error.isNotEmpty)
-                        Text(
-                          job.error,
+                        AppText(
+                          context.ui(job.error),
                           style: const TextStyle(
                             fontSize: 11.5,
                             color: StatusColors.error,
@@ -154,11 +159,20 @@ class _JobScheduleState extends State<JobSchedule> {
     );
   }
 
-  String _summary(JobInfo job) {
-    final parts = <String>[job.kind, job.stateText];
+  String _summary(BuildContext context, JobInfo job) {
+    final parts = <String>[
+      context.ui(job.kind),
+      context.l10n.jobState(job.state, fallback: job.stateText),
+    ];
     if (job.total > 0) parts.add('${job.done}/${job.total}');
-    if (job.itemsFailed > 0) parts.add('失败 ${job.itemsFailed} 首');
-    if (job.finished) parts.add('耗时 ${_duration(job.elapsed)}');
+    if (job.itemsFailed > 0) {
+      parts.add(context.tr('jobFailedTracks', {'count': job.itemsFailed}));
+    }
+    if (job.finished) {
+      parts.add(
+        context.tr('jobElapsed', {'duration': _duration(context, job.elapsed)}),
+      );
+    }
     return parts.join(' · ');
   }
 
@@ -178,8 +192,11 @@ class _JobScheduleState extends State<JobSchedule> {
         children: <Widget>[
           if (job.hasItems) ...<Widget>[
             Text(
-              '曲目（共 ${job.items.length} 首'
-              '，成功 ${job.itemsDone}，失败 ${job.itemsFailed}）',
+              context.tr('jobTrackSummary', {
+                'total': job.items.length,
+                'done': job.itemsDone,
+                'failed': job.itemsFailed,
+              }),
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 4),
@@ -187,16 +204,16 @@ class _JobScheduleState extends State<JobSchedule> {
             const SizedBox(height: 10),
           ],
           if (busy)
-            const LoadingLine(text: '正在拉日志…')
+            LoadingLine(text: context.tr('loadingJobLogs'))
           else ...<Widget>[
             Text(
-              '日志（${logs?.length ?? 0} 行）',
+              context.tr('jobLogSummary', {'count': logs?.length ?? 0}),
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 4),
             if (logs == null || logs.isEmpty)
               Text(
-                '（没有日志）',
+                context.tr('jobNoLogs'),
                 style: TextStyle(
                   fontSize: 11.5,
                   color: scheme.onSurfaceVariant,
@@ -211,7 +228,7 @@ class _JobScheduleState extends State<JobSchedule> {
                       in logs.length > 40
                           ? logs.sublist(logs.length - 40)
                           : logs)
-                    Text(
+                    AppText(
                       line,
                       style: const TextStyle(
                         fontFamily: 'Consolas',
@@ -242,7 +259,7 @@ class _JobScheduleState extends State<JobSchedule> {
       if (item.name.isNotEmpty) item.name else '（没有歌名）',
       if (item.artist.isNotEmpty) '- ${item.artist}',
       if (item.done && item.sizeText.isNotEmpty) item.sizeText,
-      if (item.failed && item.reason.isNotEmpty) '← ${item.reason}',
+      if (item.failed && item.reason.isNotEmpty) '← ${context.ui(item.reason)}',
     ].join(' ');
 
     return Padding(
@@ -253,7 +270,7 @@ class _JobScheduleState extends State<JobSchedule> {
           Icon(icon, size: 13, color: color),
           const SizedBox(width: 6),
           Expanded(
-            child: Text(
+            child: AppText(
               text,
               style: TextStyle(
                 fontSize: 11.5,
@@ -266,10 +283,20 @@ class _JobScheduleState extends State<JobSchedule> {
     );
   }
 
-  static String _duration(int seconds) {
-    if (seconds < 60) return '$seconds 秒';
+  static String _duration(BuildContext context, int seconds) {
+    if (seconds < 60) {
+      return context.tr('durationSeconds', {'seconds': seconds});
+    }
     final minutes = seconds ~/ 60;
-    if (minutes < 60) return '$minutes 分 ${seconds % 60} 秒';
-    return '${minutes ~/ 60} 小时 ${minutes % 60} 分';
+    if (minutes < 60) {
+      return context.tr('durationMinutesSeconds', {
+        'minutes': minutes,
+        'seconds': seconds % 60,
+      });
+    }
+    return context.tr('durationHoursMinutes', {
+      'hours': minutes ~/ 60,
+      'minutes': minutes % 60,
+    });
   }
 }

@@ -15,14 +15,17 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'api/client.dart';
 import 'pages/shell.dart';
 import 'services/backend.dart';
 import 'services/app_data.dart';
 import 'services/media_playback.dart';
+import 'services/window_title.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
+import 'l10n/app_localizations.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -78,11 +81,25 @@ class _IpodManagerAppState extends State<IpodManagerApp> {
           value: _mediaPlayback,
         ),
       ],
-      child: MaterialApp(
-        title: 'iPod Playlist Sync',
-        debugShowCheckedModeBanner: false,
-        theme: buildTheme(),
-        home: _StartupGate(onReady: () => _appState.startPolling()),
+      child: Consumer<AppState>(
+        builder: (context, state, _) {
+          final title = AppLocalizations(state.language).text('appTitle');
+          unawaited(WindowTitleService.setTitle(title));
+          return MaterialApp(
+            title: title,
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(),
+            locale: state.language.locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: _StartupGate(onReady: () => _appState.startPolling()),
+          );
+        },
       ),
     );
   }
@@ -111,13 +128,13 @@ class _StartupGateState extends State<_StartupGate> {
     if (_started) return;
     _started = true;
     final backend = context.read<BackendService>();
+    await context.read<AppState>().loadPreferences();
+    if (!mounted) return;
     await _offerDataMigration();
     if (!mounted) return;
     final ok = await backend.start();
     if (!mounted) return;
     if (ok) {
-      await context.read<AppState>().loadPreferences();
-      if (!mounted) return;
       widget.onReady();
       setState(() {});
     }
@@ -135,32 +152,28 @@ class _StartupGateState extends State<_StartupGate> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('发现旧版本应用数据'),
+          title: Text(context.tr('legacyDataFound')),
           content: SizedBox(
             width: 520,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Text(
-                  '检测到旧版本应用的数据。'
-                  '可以将账号、缓存、下载记录、转换文件和应用设置复制到新版本。'
-                  '旧数据不会删除，已有的新数据也不会被覆盖。',
-                ),
+                Text(context.tr('legacyDataBody')),
                 const SizedBox(height: 8),
                 Text(
-                  '来源目录：\n${info.sourcePaths}',
+                  context.tr('sourceFolders', {'paths': info.sourcePaths}),
                   style: const TextStyle(fontSize: 11.5),
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '目标数据目录：${info.target.path}',
+                  context.tr('targetDataFolder', {'path': info.target.path}),
                   style: const TextStyle(fontSize: 11.5),
                 ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
                   value: suppress,
-                  title: const Text('以后不再提示'),
+                  title: Text(context.tr('doNotAskAgain')),
                   onChanged: (value) =>
                       setDialogState(() => suppress = value ?? false),
                 ),
@@ -170,11 +183,11 @@ class _StartupGateState extends State<_StartupGate> {
           actions: <Widget>[
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('暂不转移'),
+              child: Text(context.tr('notNow')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('转移数据'),
+              child: Text(context.tr('transferData')),
             ),
           ],
         ),
@@ -184,8 +197,9 @@ class _StartupGateState extends State<_StartupGate> {
     if (transfer == true) {
       final result = await migration.transfer(info);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(result.message)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.ui(result.message))));
       }
     }
   }
@@ -244,7 +258,9 @@ class _StartupScreen extends StatelessWidget {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        failed ? '后端启动失败' : '正在启动后端…',
+                        failed
+                            ? context.tr('backendStartFailed')
+                            : context.tr('backendStarting'),
                         style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w600,
@@ -255,7 +271,7 @@ class _StartupScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  backend.message,
+                  context.ui(backend.message),
                   style: TextStyle(
                     fontSize: 12.5,
                     color: scheme.onSurfaceVariant,
@@ -264,32 +280,41 @@ class _StartupScreen extends StatelessWidget {
                 if (failed) ...<Widget>[
                   const SizedBox(height: 12),
                   Text(
-                    '下面就是后端的原始输出——原因通常就在里面。',
+                    context.tr('backendOutputHint'),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                ],
-                const SizedBox(height: 16),
-                _LogBox(lines: backend.logLines),
-                const SizedBox(height: 16),
-                Row(
-                  children: <Widget>[
-                    FilledButton.icon(
-                      icon: const Icon(Icons.refresh, size: 18),
-                      label: Text(failed ? '重试' : '重新启动'),
-                      onPressed: () => backend.start(),
-                    ),
-                    const SizedBox(width: 10),
-                    if (failed)
+                  const SizedBox(height: 16),
+                  _LogBox(lines: backend.logLines),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: <Widget>[
+                      FilledButton.icon(
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: Text(context.tr('retry')),
+                        onPressed: () => backend.start(),
+                      ),
+                      const SizedBox(width: 10),
                       OutlinedButton.icon(
-                        icon: const Icon(Icons.copy_all, size: 18),
-                        label: const Text('清空日志'),
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                        label: Text(context.tr('clearLogs')),
                         onPressed: backend.clearLog,
                       ),
-                  ],
-                ),
+                    ],
+                  ),
+                ] else ...<Widget>[
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: Text(context.tr('restart')),
+                      onPressed: () => backend.start(),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -315,7 +340,10 @@ class _LogBox extends StatelessWidget {
       ),
       padding: const EdgeInsets.all(12),
       child: lines.isEmpty
-          ? Text('（等待后端输出…）', style: monoStyle(color: Colors.white38))
+          ? Text(
+              context.tr('waitingBackendOutput'),
+              style: monoStyle(color: Colors.white38),
+            )
           : ListView.builder(
               itemCount: lines.length,
               itemBuilder: (context, index) => SelectableText(

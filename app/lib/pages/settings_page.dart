@@ -20,6 +20,7 @@ import '../api/models.dart';
 import '../services/backend.dart';
 import '../services/app_data.dart';
 import '../state/app_state.dart';
+import '../l10n/app_localizations.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/log_view.dart';
@@ -148,7 +149,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: AppText(message),
         backgroundColor: error ? StatusColors.error : null,
       ),
     );
@@ -169,9 +170,10 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _transferData() async {
+    final l10n = context.l10n;
     final info = _migrationInfo;
     if (info == null || !info.available) {
-      _toast('没有找到旧包名应用的数据目录。', error: true);
+      _toast(l10n.text('oldDataSourceMissing'), error: true);
       return;
     }
     setState(() => _busy = true);
@@ -179,34 +181,32 @@ class _SettingsPageState extends State<SettingsPage> {
       final result = await AppDataMigration().transfer(info);
       _toast(result.message);
     } catch (error) {
-      _toast('数据转移失败：$error', error: true);
+      _toast(l10n.text('dataTransferFailed', {'error': error}), error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _deleteOldData() async {
+    final l10n = context.l10n;
     final info = _migrationInfo;
     if (info == null || !info.available) {
-      _toast('没有找到旧包名应用的数据目录。', error: true);
+      _toast(l10n.text('oldDataSourceMissing'), error: true);
       return;
     }
     final confirmed = await _confirm(
-      title: '删除旧版本数据',
-      body:
-          '将永久删除下列旧版本目录中的账号、缓存、下载记录、转换文件和应用设置：\n'
-          '${info.sourcePaths}\n\n'
-          '此操作无法撤销，当前版本数据和 iPod 数据不受影响。',
-      confirmText: '删除旧数据',
+      title: l10n.text('deleteOldDataTitle'),
+      body: l10n.text('deleteOldDataBody', {'paths': info.sourcePaths}),
+      confirmText: l10n.text('deleteOldDataConfirm'),
     );
     if (!confirmed || !mounted) return;
     setState(() => _busy = true);
     try {
       await AppDataMigration().deleteOldData(info);
-      _toast('旧版本数据已删除');
+      _toast(l10n.text('oldDataDeleted'));
       await _loadAll();
     } catch (error) {
-      _toast('删除旧数据失败：$error', error: true);
+      _toast(l10n.text('deleteOldDataFailed', {'error': error}), error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -227,7 +227,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 color: StatusColors.error,
                 action: TextButton(
                   onPressed: _loadAll,
-                  child: const Text('重试'),
+                  child: const AppText('重试'),
                 ),
               ),
               const SizedBox(height: 18),
@@ -246,7 +246,22 @@ class _SettingsPageState extends State<SettingsPage> {
                   _run(() => _api.updateSettings(minInterval: value)),
             ),
             const SizedBox(height: 26),
-            const SectionTitle(title: '主界面设置', subtitle: '选择应用启动后默认打开的菜单页面'),
+            SectionTitle(
+              title: context.tr('appearance'),
+              subtitle: context.tr('appearanceSubtitle'),
+            ),
+            const SizedBox(height: 4),
+            _LanguageSection(
+              value: context.watch<AppState>().language,
+              busy: _busy,
+              onChanged: (value) async {
+                final state = context.read<AppState>();
+                await state.setLanguage(value);
+                if (mounted) {
+                  _toast(AppLocalizations(state.language).text('saved'));
+                }
+              },
+            ),
             const SizedBox(height: 4),
             _HomePageSection(
               value: _defaultTab,
@@ -363,14 +378,14 @@ class _SettingsPageState extends State<SettingsPage> {
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('已导出诊断记录'),
+          title: const AppText('已导出诊断记录'),
           content: SizedBox(
             width: 520,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                const Text(
+                const AppText(
                   '把这个文件发出来就能定位问题——里面有环境、设备、设置、'
                   '每个作业干了什么、逐首歌的结果，还有完整日志。',
                   style: TextStyle(fontSize: 12.5, height: 1.6),
@@ -393,8 +408,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  '${result.sizeText} · ${result.lines} 行'
-                  ' · 含 ${result.jobs} 个作业记录',
+                  context.tr('diagnosticsSummary', {
+                    'size': result.sizeText,
+                    'lines': result.lines,
+                    'jobs': result.jobs,
+                  }),
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -406,7 +424,7 @@ class _SettingsPageState extends State<SettingsPage> {
           actions: <Widget>[
             TextButton.icon(
               icon: const Icon(Icons.copy, size: 16),
-              label: const Text('复制路径'),
+              label: const AppText('复制路径'),
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: result.path));
                 if (ctx.mounted) Navigator.of(ctx).pop();
@@ -415,7 +433,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             TextButton.icon(
               icon: const Icon(Icons.folder_open, size: 16),
-              label: const Text('打开所在文件夹'),
+              label: const AppText('打开所在文件夹'),
               onPressed: () async {
                 final ok = await revealInExplorer(result.path);
                 if (!ctx.mounted) return;
@@ -425,7 +443,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('知道了'),
+              child: const AppText('知道了'),
             ),
           ],
         ),
@@ -445,20 +463,20 @@ class _SettingsPageState extends State<SettingsPage> {
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(body, style: const TextStyle(height: 1.6)),
+        title: AppText(title),
+        content: AppText(body, style: const TextStyle(height: 1.6)),
         actions: <Widget>[
           // 取消放在前面、默认不聚焦：手滑按回车不该执行危险操作
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: const AppText('取消'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(confirmText),
+            child: AppText(confirmText),
           ),
         ],
       ),
@@ -482,10 +500,6 @@ class _AboutAppSection extends StatelessWidget {
   final bool active;
   final VoidCallback onIconTap;
 
-  static const _description =
-      '用于管理经典 iPod 的音乐、歌单、照片和设备内容，并支持网易云音乐与 QQ 音乐账号隔离管理。\n'
-      '本应用基于 GitHub 用户 Cle2333 发布的开源项目 iPod-Playlist-Sync 改编并继续开发。';
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -498,7 +512,7 @@ class _AboutAppSection extends StatelessWidget {
     );
     final icon = Semantics(
       button: true,
-      label: '应用图标',
+      label: context.tr('aboutIconSemantics'),
       child: InkWell(
         key: const ValueKey<String>('about-app-icon'),
         onTap: onIconTap,
@@ -527,8 +541,8 @@ class _AboutAppSection extends StatelessWidget {
       children: <Widget>[
         icon,
         const SizedBox(height: 4),
-        Text(
-          '0.4.0',
+        AppText(
+          '0.4.1',
           style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
         ),
       ],
@@ -537,13 +551,13 @@ class _AboutAppSection extends StatelessWidget {
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        const Text(
+        const AppText(
           'iPod Playlist Sync',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
         Text(
-          _description,
+          context.tr('aboutDescription'),
           style: TextStyle(
             fontSize: 12.5,
             height: 1.55,
@@ -551,18 +565,13 @@ class _AboutAppSection extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        const Text(
-          '免责声明',
+        Text(
+          context.tr('aboutDisclaimerTitle'),
           style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 7),
-        const Text(
-          '仅供学习与个人技术研究使用；禁止商业用途；严禁用于盗版传播。\n\n'
-          '• 本工具不提供、不内置、不分发任何音乐内容，也不绕过任何付费机制。'
-          '所有音乐都来自使用者自己的账号（需自行登录，且仅限该账号本就有权访问的内容）。\n'
-          '• 下载的内容仅供个人在自有设备上收听，请勿分享、上传或以任何形式传播。\n'
-          '• 请自行确认使用行为符合所在地区法律及平台用户协议。'
-          '因使用本软件产生的一切后果由使用者承担。',
+        Text(
+          context.tr('aboutDisclaimerBody'),
           style: TextStyle(fontSize: 12, height: 1.65),
         ),
       ],
@@ -623,14 +632,13 @@ class _SyncSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const Text(
+          const AppText(
             '音质档位',
             style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
-          Text(
-            '只提供能进 iPod 的档位。无损会转成 16bit ALAC；'
-            '全库无损约 144 GB，装不下这台 80 GB 的。',
+          AppText(
+            context.tr('qualityHint'),
             style: TextStyle(
               fontSize: 11.5,
               color: scheme.onSurfaceVariant,
@@ -643,7 +651,14 @@ class _SyncSection extends StatelessWidget {
             children: <Widget>[
               for (final option in data.qualityOptions)
                 ChoiceChip(
-                  label: Text(option.label),
+                  label: AppText(
+                    context.tr(switch (option.value) {
+                      'standard' => 'qualityStandard',
+                      'exhigh' => 'qualityVeryHigh',
+                      'lossless' => 'qualityLossless',
+                      _ => option.label,
+                    }),
+                  ),
                   selected: option.value == data.quality,
                   onSelected: busy ? null : (_) => onQuality(option.value),
                 ),
@@ -652,13 +667,15 @@ class _SyncSection extends StatelessWidget {
           const Divider(height: 30),
           Row(
             children: <Widget>[
-              const Text(
+              const AppText(
                 '请求间隔',
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
               ),
               const SizedBox(width: 10),
-              Text(
-                '${data.minInterval.toStringAsFixed(2)} 秒',
+              AppText(
+                context.tr('secondsValue', {
+                  'value': data.minInterval.toStringAsFixed(2),
+                }),
                 style: TextStyle(
                   fontSize: 13,
                   color: scheme.primary,
@@ -668,10 +685,10 @@ class _SyncSection extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          Text(
-            '不同音乐平台的请求之间至少间隔这么久，用于控制同步节奏，降低请求过于密集'
-            '造成的限流或临时失败。调得越小越快，但也越容易触发平台限制。下限 '
-            '${data.minIntervalFloor.toStringAsFixed(2)} 秒。',
+          AppText(
+            context.tr('requestIntervalHint', {
+              'value': data.minIntervalFloor.toStringAsFixed(2),
+            }),
             style: TextStyle(
               fontSize: 11.5,
               color: scheme.onSurfaceVariant,
@@ -684,7 +701,9 @@ class _SyncSection extends StatelessWidget {
             min: data.minIntervalFloor,
             max: 1.5,
             divisions: ((1.5 - data.minIntervalFloor) / 0.05).floor(),
-            label: '${data.minInterval.toStringAsFixed(2)} 秒',
+            label: context.tr('secondsValue', {
+              'value': data.minInterval.toStringAsFixed(2),
+            }),
             onChanged: busy ? null : onInterval,
           ),
         ],
@@ -704,25 +723,24 @@ class _HomePageSection extends StatelessWidget {
   final bool busy;
   final ValueChanged<int> onChanged;
 
-  static const pages = <String>[
-    '账号',
-    '歌单',
-    '格式转换',
-    '进度',
-    'iPod 音乐管理',
-    'iPod 相册',
-    'iPod 设置',
-    '设置',
-  ];
-
   @override
   Widget build(BuildContext context) {
+    final pages = <String>[
+      context.tr('account'),
+      context.tr('playlists'),
+      context.tr('conversion'),
+      context.tr('progress'),
+      context.tr('musicManagement'),
+      context.tr('photos'),
+      context.tr('ipodSettings'),
+      context.tr('settings'),
+    ];
     return InfoCard(
       child: Row(
         children: <Widget>[
           const Icon(Icons.home_outlined, size: 20),
           const SizedBox(width: 10),
-          const Text('默认打开'),
+          AppText(context.tr('defaultPage')),
           const SizedBox(width: 16),
           Expanded(
             child: DropdownButton<int>(
@@ -733,11 +751,99 @@ class _HomePageSection extends StatelessWidget {
                   : (next) => next == null ? null : onChanged(next),
               items: [
                 for (var i = 0; i < pages.length; i++)
-                  DropdownMenuItem(value: i, child: Text(pages[i])),
+                  DropdownMenuItem(value: i, child: AppText(pages[i])),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _LanguageSection extends StatelessWidget {
+  const _LanguageSection({
+    required this.value,
+    required this.busy,
+    required this.onChanged,
+  });
+
+  final AppLanguage value;
+  final bool busy;
+  final ValueChanged<AppLanguage> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return InfoCard(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final selector = SizedBox(
+            width: constraints.maxWidth < 520 ? double.infinity : 150,
+            child: DropdownButton<AppLanguage>(
+              value: value,
+              isExpanded: true,
+              onChanged: busy
+                  ? null
+                  : (next) => next == null ? null : onChanged(next),
+              items: <DropdownMenuItem<AppLanguage>>[
+                for (final language in AppLanguage.values)
+                  DropdownMenuItem<AppLanguage>(
+                    value: language,
+                    child: AppText(
+                      language.nativeName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
+          );
+          final description = Row(
+            children: <Widget>[
+              const Icon(Icons.language_outlined, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    AppText(
+                      context.tr('language'),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    AppText(
+                      context.tr('languageSubtitle'),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+          if (constraints.maxWidth < 520) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                description,
+                const SizedBox(height: 10),
+                selector,
+              ],
+            );
+          }
+          return Row(
+            children: <Widget>[
+              Expanded(child: description),
+              const SizedBox(width: 18),
+              selector,
+            ],
+          );
+        },
       ),
     );
   }
@@ -762,13 +868,18 @@ class _MigrationSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        const SectionTitle(title: '数据转移', subtitle: '将旧包名下的应用数据复制到当前版本'),
+        SectionTitle(
+          title: context.tr('dataMigration'),
+          subtitle: context.tr('dataMigrationSubtitle'),
+        ),
         const SizedBox(height: 4),
         InfoCard(
-          title: available ? '检测到旧版本数据' : '未检测到旧版本数据',
+          title: context.tr(
+            available ? 'oldDataDetected' : 'oldDataNotDetected',
+          ),
           subtitle: available
-              ? '会复制账号、平台缓存、下载记录、转换文件和应用设置；旧数据不会删除。'
-              : '旧包名数据目录不存在，或已经完成转移。',
+              ? context.tr('oldDataDetectedHint')
+              : context.tr('oldDataNotDetectedHint'),
           child: Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -776,10 +887,10 @@ class _MigrationSection extends StatelessWidget {
             children: <Widget>[
               SizedBox(
                 width: 430,
-                child: Text(
+                child: AppText(
                   info?.sourcePaths.isNotEmpty == true
                       ? info!.sourcePaths
-                      : '未找到旧版本数据目录',
+                      : context.tr('oldDataFolderMissing'),
                   style: const TextStyle(
                     fontSize: 11.5,
                     fontFamily: 'Consolas',
@@ -789,12 +900,12 @@ class _MigrationSection extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: busy || !available ? null : onTransfer,
                 icon: const Icon(Icons.drive_file_move_outlined, size: 17),
-                label: const Text('立即转移'),
+                label: const AppText('立即转移'),
               ),
               OutlinedButton.icon(
                 onPressed: busy || !available ? null : onDelete,
                 icon: const Icon(Icons.delete_outline, size: 17),
-                label: const Text('删除旧数据'),
+                label: const AppText('删除旧数据'),
               ),
             ],
           ),
@@ -829,10 +940,13 @@ class _CacheSection extends StatelessWidget {
     return InfoCard(
       trailing: OutlinedButton.icon(
         icon: const Icon(Icons.delete_sweep_outlined, size: 17),
-        label: const Text('清空缓存'),
+        label: const AppText('清空缓存'),
         onPressed: busy || data.files == 0 ? null : onClear,
       ),
-      title: '${data.files} 个文件 · ${data.sizeText}',
+      title: context.tr('cacheFileSummary', {
+        'files': data.files,
+        'size': data.sizeText,
+      }),
       subtitle: data.dir,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -842,16 +956,16 @@ class _CacheSection extends StatelessWidget {
             Notice(
               icon: Icons.warning_amber_outlined,
               title: '缓存和记录对不上',
-              text:
-                  '磁盘上有 ${data.files} 个文件，下载记录有 ${data.records} 条。\n'
-                  '通常是手动删过缓存、或者从别处拷来的文件。'
-                  '点「清空缓存」可以一次抹平。',
+              text: context.tr('cacheMismatchBody', {
+                'files': data.files,
+                'records': data.records,
+              }),
               color: StatusColors.warn,
             ),
           ] else ...<Widget>[
             const SizedBox(height: 4),
             Text(
-              '下载记录 ${data.records} 条，与磁盘一致。',
+              context.tr('cacheConsistent', {'records': data.records}),
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
           ],
@@ -920,7 +1034,7 @@ class _BackendSection extends StatelessWidget {
                   Dot(phaseColor),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
+                    child: AppText(
                       backend.message,
                       style: const TextStyle(fontSize: 12.5),
                     ),
@@ -941,7 +1055,7 @@ class _BackendSection extends StatelessWidget {
                 children: <Widget>[
                   OutlinedButton.icon(
                     icon: const Icon(Icons.restart_alt, size: 17),
-                    label: const Text('重启后端'),
+                    label: const AppText('重启后端'),
                     onPressed: backend.phase == BackendPhase.starting
                         ? null
                         : () => backend.restart(),
@@ -949,13 +1063,13 @@ class _BackendSection extends StatelessWidget {
                   const SizedBox(width: 10),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.monitor_heart_outlined, size: 17),
-                    label: const Text('环境自检'),
+                    label: const AppText('环境自检'),
                     onPressed: onDoctor,
                   ),
                   const SizedBox(width: 10),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.ios_share, size: 17),
-                    label: const Text('导出诊断记录'),
+                    label: const AppText('导出诊断记录'),
                     onPressed: onExport,
                   ),
                 ],
@@ -984,9 +1098,7 @@ class _BackendSection extends StatelessWidget {
         const SizedBox(height: 14),
         InfoCard(
           title: '作业日程',
-          subtitle:
-              '后台队列都干过什么。日程是落盘的，重启应用不会丢。'
-              '点一行展开看逐首歌的结果和日志；要发给开发就点上面的「导出诊断记录」',
+          subtitle: context.tr('jobHistoryHint'),
           child: JobSchedule(api: api, snapshot: jobs),
         ),
         const SizedBox(height: 14),

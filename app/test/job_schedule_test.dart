@@ -9,12 +9,14 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:ipod_manager/api/client.dart';
 import 'package:ipod_manager/api/models.dart';
+import 'package:ipod_manager/l10n/app_localizations.dart';
 import 'package:ipod_manager/theme.dart';
 import 'package:ipod_manager/widgets/common.dart';
 import 'package:ipod_manager/widgets/job_schedule.dart';
@@ -115,8 +117,9 @@ ApiClient fakeApi({Map<String, List<Map<String, dynamic>>>? logs}) {
 Future<void> pump(
   WidgetTester tester,
   JobsSnapshot? snapshot,
-  ApiClient api,
-) async {
+  ApiClient api, {
+  Locale? locale,
+}) async {
   tester.view.physicalSize = const Size(1200, 900);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
@@ -125,6 +128,14 @@ Future<void> pump(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildTheme(),
+      locale: locale ?? const Locale('zh', 'CN'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       home: Scaffold(
         body: JobSchedule(api: api, snapshot: snapshot),
       ),
@@ -166,6 +177,42 @@ void main() {
       expect(find.textContaining('已完成'), findsOneWidget);
       // 失败原因要直接露出来，不用展开就看得见
       expect(find.textContaining('没有找到 iPod'), findsOneWidget);
+    });
+
+    testWidgets('英文界面翻译作业标题和状态', (tester) async {
+      await pump(
+        tester,
+        snapshotOf(<Map<String, dynamic>>[
+          jobJson(id: 'j1', title: '读取歌单「Favorites」曲目'),
+        ]),
+        fakeApi(),
+        locale: const Locale('en'),
+      );
+
+      expect(find.text('Load tracks from “Favorites”'), findsOneWidget);
+      expect(find.textContaining('Completed'), findsOneWidget);
+      expect(find.textContaining('已完成'), findsNothing);
+    });
+
+    testWidgets('英文界面翻译没有 title_key 的旧版转换与登录记录', (tester) async {
+      await pump(
+        tester,
+        snapshotOf(<Map<String, dynamic>>[
+          jobJson(id: 'convert', title: '转换 1 个文件为 WAV'),
+          jobJson(id: 'delete', title: '删除 12 个转换文件'),
+          jobJson(id: 'netease', title: '网易云音乐扫码登录'),
+          jobJson(id: 'qq', title: 'QQ 音乐扫码登录'),
+        ]),
+        fakeApi(),
+        locale: const Locale('en'),
+      );
+
+      expect(find.text('Convert 1 file to WAV'), findsOneWidget);
+      expect(find.text('Delete 12 converted files'), findsOneWidget);
+      expect(find.text('NetEase Cloud Music QR Login'), findsOneWidget);
+      expect(find.text('QQ Music QR Login'), findsOneWidget);
+      expect(find.textContaining('转换'), findsNothing);
+      expect(find.textContaining('扫码登录'), findsNothing);
     });
 
     testWidgets('★ 展开才拉日志（50 个作业一次全拉会白等）', (tester) async {

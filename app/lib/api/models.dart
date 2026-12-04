@@ -54,18 +54,6 @@ class IpodStatus {
     freeText: _str(json['free_text']),
     hint: _str(json['hint']),
   );
-
-  /// 状态条上显示的一行字。
-  String get summary {
-    if (detecting) return '正在检测…';
-    if (!connected) return '未连接';
-    final parts = <String>[
-      if (name.isNotEmpty) name,
-      '$tracks 首',
-      if (freeText.isNotEmpty) '剩余 $freeText',
-    ];
-    return parts.join(' · ');
-  }
 }
 
 class AccountStatus {
@@ -90,11 +78,6 @@ class AccountStatus {
     vip: json['vip'] == true,
     accountCount: _int(json['account_count']),
   );
-
-  String get summary {
-    if (!loggedIn) return '未登录';
-    return vip ? '$nickname（VIP）' : nickname;
-  }
 }
 
 class ServiceStatus {
@@ -113,14 +96,14 @@ class ServiceStatus {
     baseUrl: _str(json['base_url']),
     detail: _str(json['detail']),
   );
-
-  String get summary => reachable ? '接口正常' : '接口未就绪';
 }
 
 class JobBrief {
   const JobBrief({
     required this.id,
     required this.title,
+    this.titleKey = '',
+    this.titleArgs = const {},
     required this.state,
     required this.stateText,
     required this.percent,
@@ -128,6 +111,8 @@ class JobBrief {
 
   final String id;
   final String title;
+  final String titleKey;
+  final Map<String, Object> titleArgs;
   final String state;
   final String stateText;
   final double percent;
@@ -135,6 +120,8 @@ class JobBrief {
   factory JobBrief.fromJson(Map<String, dynamic> json) => JobBrief(
     id: _str(json['id']),
     title: _str(json['title']),
+    titleKey: _str(json['title_key']),
+    titleArgs: _objectMap(json['title_args']),
     state: _str(json['state']),
     stateText: _str(json['state_text']),
     percent: _double(json['percent']),
@@ -159,12 +146,6 @@ class JobsStatus {
     queued: _int(json['queued']),
     hasWork: json['has_work'] == true,
   );
-
-  String get summary {
-    final run = running;
-    if (run == null) return queued > 0 ? '排队 $queued 个' : '空闲';
-    return queued > 0 ? '${run.title}（+$queued 排队）' : run.title;
-  }
 }
 
 /// 设置页「设备信息」那一组卡片。
@@ -346,6 +327,14 @@ class DeviceContent {
 Map<String, dynamic> _map(dynamic value) =>
     value is Map<String, dynamic> ? value : const {};
 
+Map<String, Object> _objectMap(dynamic value) {
+  if (value is! Map) return const {};
+  return <String, Object>{
+    for (final entry in value.entries)
+      if (entry.value != null) entry.key.toString(): entry.value as Object,
+  };
+}
+
 String _str(dynamic value) => value?.toString() ?? '';
 
 int _int(dynamic value) {
@@ -479,7 +468,7 @@ class LoginState {
   static const LoginState idle = LoginState(
     sessionId: '',
     state: 'idle',
-    message: '未在登录',
+    message: '',
     finished: true,
     imageBase64: '',
   );
@@ -534,9 +523,9 @@ class AppSettings {
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
     quality: _str(json['quality']),
     qualityLabel: _str(json['quality_label']),
-    qualityOptions: _list(json['quality_options'])
-        .map((e) => QualityOption.fromJson(_map(e)))
-        .toList(),
+    qualityOptions: _list(
+      json['quality_options'],
+    ).map((e) => QualityOption.fromJson(_map(e))).toList(),
     minInterval: _double(json['min_interval']),
     minIntervalFloor: _double(json['min_interval_floor']),
   );
@@ -647,13 +636,6 @@ class JobItem {
   bool get failed => status == 'failed';
   bool get downloading => status == 'downloading';
 
-  String get statusText => switch (status) {
-    'done' => '已下载',
-    'failed' => '失败',
-    'downloading' => '下载中',
-    _ => '等待',
-  };
-
   String get sizeText => humanSize(size);
 
   factory JobItem.fromJson(Map<String, dynamic> json) => JobItem(
@@ -671,12 +653,16 @@ class JobInfo {
     required this.id,
     required this.kind,
     required this.title,
+    this.titleKey = '',
+    this.titleArgs = const {},
     required this.state,
     required this.stateText,
     required this.total,
     required this.done,
     required this.current,
     required this.stage,
+    this.stageKey = '',
+    this.stageArgs = const {},
     required this.percent,
     required this.error,
     required this.message,
@@ -691,6 +677,8 @@ class JobInfo {
   final String id;
   final String kind;
   final String title;
+  final String titleKey;
+  final Map<String, Object> titleArgs;
   final String state;
   final String stateText;
   final int total;
@@ -703,6 +691,8 @@ class JobInfo {
   /// 同步一次要过好几段、每段耗时差一个数量级（实测转码 6 分钟、拷贝 3 分钟、
   /// 写库 6 秒），只给百分比的话用户根本不知道那 6 分钟花在哪。
   final String stage;
+  final String stageKey;
+  final Map<String, Object> stageArgs;
 
   final double percent;
   final String error;
@@ -776,12 +766,16 @@ class JobInfo {
       id: _str(json['id']),
       kind: _str(json['kind']),
       title: _str(json['title']),
+      titleKey: _str(json['title_key']),
+      titleArgs: _objectMap(json['title_args']),
       state: _str(json['state']),
       stateText: _str(json['state_text']),
       total: _int(json['total']),
       done: _int(json['done']),
       current: _str(json['current']),
       stage: _str(json['stage']),
+      stageKey: _str(json['stage_key']),
+      stageArgs: _objectMap(json['stage_args']),
       percent: _double(json['percent']),
       error: _str(json['error']),
       message: _str(result['message']),
@@ -1091,12 +1085,33 @@ class PlaylistList {
   final String message;
 
   factory PlaylistList.fromJson(Map<String, dynamic> json) => PlaylistList(
-    playlists: _list(json['playlists'])
-        .map((e) => PlaylistSummary.fromJson(_map(e)))
-        .toList(),
+    playlists: _list(
+      json['playlists'],
+    ).map((e) => PlaylistSummary.fromJson(_map(e))).toList(),
     cached: _bool(json['cached']),
     loading: _bool(json['loading']),
     message: _str(json['message']),
+  );
+}
+
+class OnlinePlayback {
+  const OnlinePlayback({
+    required this.songId,
+    required this.url,
+    required this.quality,
+    required this.platform,
+  });
+
+  final int songId;
+  final String url;
+  final String quality;
+  final String platform;
+
+  factory OnlinePlayback.fromJson(Map<String, dynamic> json) => OnlinePlayback(
+    songId: _int(json['song_id']),
+    url: _str(json['url']),
+    quality: _str(json['quality']),
+    platform: _str(json['platform']),
   );
 }
 
@@ -1149,31 +1164,11 @@ class SongRow {
   /// ★ 两个维度**分开显示**，不再压成一个词。以前合成"已同步/已下载/未下载"，
   /// 于是"设备上有、本地没留"被一个词盖住——界面上的「一键选中所有未下载的」
   /// 永远选不到它，用户以为点下载没反应。现在徽章各说各的。
-  String get localText => local ? '本地已有' : '本地没有';
-
   /// 设备这一维的说法。
   ///
   /// `unknown`（没插设备）**不等于**"不在设备上"。不知道就说不知道——
   /// 以前没插设备时后端返回空集，界面把同步过的歌全标成未同步，
   /// 用户以为白同步了。
-  String get deviceText => switch (device) {
-    'on_ipod' => 'iPod 上已有',
-    'off_ipod' => 'iPod 上没有',
-    _ => '未插 iPod', // unknown：不知道
-  };
-
-  /// 合并成一行的说法（给不区分维度的老地方用）。
-  String get statusText {
-    if (device == 'unknown') {
-      if (local) return '本地已有 · 未插 iPod';
-      return '未下载 · 未插 iPod';
-    }
-    if (onIpod && !local) return '已同步 · 本地无';
-    if (onIpod) return '已同步';
-    if (local) return '已下载';
-    return '未下载';
-  }
-
   /// 设备状态可不可信（没插设备时为 false）。
   bool get deviceKnown => device != 'unknown';
 
@@ -1309,9 +1304,9 @@ class PlaylistSongs {
     final raw = _str(json['status']);
     return PlaylistSongs(
       playlist: _str(json['playlist']),
-      songs: _list(json['songs'])
-          .map((e) => SongRow.fromJson(_map(e)))
-          .toList(),
+      songs: _list(
+        json['songs'],
+      ).map((e) => SongRow.fromJson(_map(e))).toList(),
       page: _int(json['page']),
       pages: _int(json['pages']),
       total: _int(json['total']),
@@ -1391,8 +1386,9 @@ class PlanPreview {
       final name = _str(item['name']);
       return artist.isEmpty ? name : '$name - $artist';
     }).toList(),
-    skipReasons: _map(json['skip_reasons'])
-        .map((key, value) => MapEntry(key, _int(value))),
+    skipReasons: _map(
+      json['skip_reasons'],
+    ).map((key, value) => MapEntry(key, _int(value))),
   );
 }
 
@@ -1482,9 +1478,9 @@ class TrackPage {
   final List<QualityOption> sorts;
 
   factory TrackPage.fromJson(Map<String, dynamic> json) => TrackPage(
-    tracks: _list(json['tracks'])
-        .map((e) => TrackRow.fromJson(_map(e)))
-        .toList(),
+    tracks: _list(
+      json['tracks'],
+    ).map((e) => TrackRow.fromJson(_map(e))).toList(),
     total: _int(json['total']),
     filtered: _int(json['filtered']),
     page: _int(json['page']),
@@ -1493,9 +1489,9 @@ class TrackPage {
     filteredBytes: _int(json['filtered_bytes']),
     allBytes: _int(json['all_bytes']),
     ipodName: _str(json['ipod_name']),
-    sorts: _list(json['sorts'])
-        .map((e) => QualityOption.fromJson(_map(e)))
-        .toList(),
+    sorts: _list(
+      json['sorts'],
+    ).map((e) => QualityOption.fromJson(_map(e))).toList(),
   );
 }
 
@@ -1524,15 +1520,6 @@ class ImportPreview {
   final List<PreviewItem> items;
   final List<Map<String, dynamic>> conflicts;
 
-  /// 一句话摘要，直接显示给用户看。
-  String get summary {
-    final parts = <String>['$files 个文件', sizeText];
-    if (transcode > 0) parts.add('$transcode 个需转码 FLAC→ALAC');
-    if (skipped > 0) parts.add('$skipped 个已存在将跳过');
-    if (errored > 0) parts.add('$errored 个不支持将忽略');
-    return parts.join(' · ');
-  }
-
   factory ImportPreview.fromJson(Map<String, dynamic> json) => ImportPreview(
     files: _int(json['files']),
     toAdd: _int(json['to_add']),
@@ -1542,9 +1529,9 @@ class ImportPreview {
     fits: _bool(json['fits']),
     sizeText: _str(json['size_text']),
     freeText: _str(json['free_text']),
-    items: _list(json['items'])
-        .map((e) => PreviewItem.fromJson(_map(e)))
-        .toList(),
+    items: _list(
+      json['items'],
+    ).map((e) => PreviewItem.fromJson(_map(e))).toList(),
     conflicts: (json['conflicts'] as List<dynamic>? ?? const [])
         .map((e) => _map(e))
         .toList(),
@@ -1613,9 +1600,9 @@ class RemovePreview {
     count: _int(json['count']),
     remaining: _int(json['remaining']),
     sizeText: _str(json['size_text']),
-    items: _list(json['items'])
-        .map((e) => PreviewItem.fromJson(_map(e)))
-        .toList(),
+    items: _list(
+      json['items'],
+    ).map((e) => PreviewItem.fromJson(_map(e))).toList(),
   );
 }
 
@@ -1711,9 +1698,9 @@ class IpodPlaylistList {
 
   factory IpodPlaylistList.fromJson(Map<String, dynamic> json) =>
       IpodPlaylistList(
-        playlists: _list(json['playlists'])
-            .map((e) => IpodPlaylist.fromJson(e as Map<String, dynamic>))
-            .toList(),
+        playlists: _list(
+          json['playlists'],
+        ).map((e) => IpodPlaylist.fromJson(e as Map<String, dynamic>)).toList(),
         masterId: _str(json['master_id']),
         trackCount: _int(json['track_count']),
       );
@@ -1741,9 +1728,9 @@ class IpodPlaylistTracks {
         playlistId: _str(json['playlist_id']),
         name: _str(json['name']),
         datasetText: _str(json['dataset_text']),
-        tracks: _list(json['tracks'])
-            .map((e) => TrackRow.fromJson(e as Map<String, dynamic>))
-            .toList(),
+        tracks: _list(
+          json['tracks'],
+        ).map((e) => TrackRow.fromJson(e as Map<String, dynamic>)).toList(),
         editable: json['editable'] != false,
         readonlyReason: _str(json['readonly_reason']),
       );

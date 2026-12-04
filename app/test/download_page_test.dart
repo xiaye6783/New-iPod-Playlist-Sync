@@ -7,6 +7,7 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -14,6 +15,7 @@ import 'package:provider/provider.dart';
 
 import 'package:ipod_manager/api/client.dart';
 import 'package:ipod_manager/pages/download_page.dart';
+import 'package:ipod_manager/l10n/app_localizations.dart';
 import 'package:ipod_manager/state/app_state.dart';
 import 'package:ipod_manager/theme.dart';
 
@@ -234,7 +236,11 @@ ApiClient fakeApi({
 }
 
 /// 返回 AppState，测试里可以拿它 ping 刷新信号来模拟"作业干完了"。
-Future<AppState> pumpDownload(WidgetTester tester, ApiClient api) async {
+Future<AppState> pumpDownload(
+  WidgetTester tester,
+  ApiClient api, {
+  Locale locale = const Locale('zh', 'CN'),
+}) async {
   tester.view.physicalSize = const Size(1400, 1000);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
@@ -248,6 +254,14 @@ Future<AppState> pumpDownload(WidgetTester tester, ApiClient api) async {
       value: state,
       child: MaterialApp(
         theme: buildTheme(),
+        locale: locale,
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
         home: const Scaffold(body: DownloadPage()),
       ),
     ),
@@ -313,6 +327,28 @@ void main() {
       );
       expect(find.textContaining('转换 1 个文件'), findsWidgets);
       expect(find.textContaining('正在转换：歌曲.ncm'), findsOneWidget);
+    });
+
+    testWidgets('英文进度页翻译没有 title_key 的旧版转换任务', (tester) async {
+      await pumpDownload(
+        tester,
+        fakeApi(
+          jobs: <Map<String, dynamic>>[
+            job(
+              kind: 'convert_media',
+              title: '转换 1 个文件为 WAV',
+              state: 'running',
+              stage: '转换文件',
+              total: 1,
+              current: '用户文件.ncm',
+            ),
+          ],
+        ),
+        locale: const Locale('en'),
+      );
+      expect(find.textContaining('Convert 1 file to WAV'), findsWidgets);
+      expect(find.textContaining('转换 1 个文件'), findsNothing);
+      expect(find.textContaining('用户文件.ncm'), findsWidgets);
     });
   });
 

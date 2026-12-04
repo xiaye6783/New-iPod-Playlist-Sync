@@ -5,7 +5,7 @@
 嵌入之后**不需要**再随包分发后端源码、`pyproject.toml`、`uv.lock` 了——
 Python 运行时 + 依赖 + 源码全都进了 `ipod_manager.exe` 那个目录：
 
-    iPod-Playlist-Sync-v0.4.0-windows-x64/
+    iPod-Playlist-Sync-v0.4.1-windows-x64/
     └── 使用说明.txt           ← 给用户看的说明
     ├── 使用说明.txt
     ├── ipod_manager.exe
@@ -27,7 +27,7 @@ Python 运行时 + 依赖 + 源码全都进了 `ipod_manager.exe` 那个目录�
 ## 用法
 
     uv run python tools/package_release.py
-    uv run python tools/package_release.py --version 0.4.0 --arch x64
+    uv run python tools/package_release.py --version 0.4.1 --arch x64
 """
 
 from __future__ import annotations
@@ -159,7 +159,7 @@ def build(env: dict[str, str], arch: str) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="打 Windows 发行包")
-    ap.add_argument("--version", default="0.4.0", help="版本号（进文件名和说明）")
+    ap.add_argument("--version", default="0.4.1", help="版本号（进文件名和说明）")
     ap.add_argument("--arch", choices=("x64", "arm64"), default="x64")
     ap.add_argument("--skip-build", action="store_true", help="用现成的构建产物")
     args = ap.parse_args()
@@ -191,7 +191,7 @@ def main() -> int:
         if src.is_file():
             shutil.copy2(src, dest / name)
         else:
-            print(f"  ⚠ 缺 {src.name}（MIT 要求随分发附带）")
+            print(f"  [警告] 缺 {src.name}（MIT 要求随分发附带）")
 
     # 这里**故意不放启动脚本**（曾经放过一个 启动.bat）。
     # 它早期有实际用途：旧版要用户自己装 node，脚本负责检查并提示。
@@ -214,7 +214,7 @@ def main() -> int:
                 files += 1
 
     print()
-    print("✅ 完成")
+    print("[完成]")
     print(f"   目录 {dest}")
     print(f"   zip  {zip_path}  {zip_path.stat().st_size / 1024 / 1024:.1f} MB  {files} 个文件")
     print()

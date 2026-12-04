@@ -221,9 +221,9 @@ def main() -> int:
 
     print()
     if FAILURES:
-        print(f"❌ 有 {len(FAILURES)} 项没过：{FAILURES}")
+        print(f"[失败] 有 {len(FAILURES)} 项没过：{FAILURES}")
     else:
-        print("✅ 全部通过")
+        print("[完成] 全部通过")
 
     if args.keep:
         print(f"   进程留着（PID {proc.pid}），端口 {args.port}")

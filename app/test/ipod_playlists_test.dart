@@ -256,12 +256,22 @@ void main() {
       await tester.tap(find.textContaining('最近添加').first);
       await tester.pumpAndSettle();
 
-      final rename = tester.widget<TextButton>(
-        find.widgetWithText(TextButton, '改名'),
+      final rename = tester.widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text('改名'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ButtonStyleButton,
+          ),
+        ),
       );
       expect(rename.onPressed, isNull, reason: '智能歌单不该能改名');
-      final del = tester.widget<TextButton>(
-        find.widgetWithText(TextButton, '删除歌单'),
+      final del = tester.widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text('删除歌单'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ButtonStyleButton,
+          ),
+        ),
       );
       expect(del.onPressed, isNull, reason: '智能歌单不该能删');
 
@@ -276,8 +286,13 @@ void main() {
       await tester.tap(find.textContaining('我的iPod').first);
       await tester.pumpAndSettle();
 
-      final del = tester.widget<TextButton>(
-        find.widgetWithText(TextButton, '删除歌单'),
+      final del = tester.widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text('删除歌单'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ButtonStyleButton,
+          ),
+        ),
       );
       expect(del.onPressed, isNull);
     });

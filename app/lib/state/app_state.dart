@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../services/app_preferences.dart';
+import '../l10n/app_localizations.dart';
 
 /// "作业干完了，该重新拉数据了"的信号。
 ///
@@ -60,9 +61,17 @@ class AppState extends ChangeNotifier {
   final AppPreferences preferences;
 
   int defaultTab = 0;
+  AppLanguage language = AppLanguage.fromCode(null);
 
   Future<void> loadPreferences() async {
     defaultTab = await preferences.defaultTab();
+    language = await preferences.language();
+    notifyListeners();
+  }
+
+  Future<void> setLanguage(AppLanguage value) async {
+    await preferences.setLanguage(value);
+    language = value;
     notifyListeners();
   }
 

@@ -19,12 +19,13 @@ import 'models.dart';
 const int kDefaultBackendPort = 8765;
 
 enum MusicPlatform {
-  netease('网易云', '/api'),
-  qqmusic('QQ 音乐', '/api/qqmusic');
+  netease('网易云', 'neteaseAccount', '/api'),
+  qqmusic('QQ 音乐', 'qqAccount', '/api/qqmusic');
 
-  const MusicPlatform(this.label, this.apiPrefix);
+  const MusicPlatform(this.label, this.translationKey, this.apiPrefix);
 
   final String label;
+  final String translationKey;
   final String apiPrefix;
 }
 
@@ -261,6 +262,17 @@ class ApiClient {
       '${platform.apiPrefix}/playlists/$playlistId/songs'
       '?page=$page&size=$size&status=$status'
       '&search=${Uri.encodeQueryComponent(search)}',
+      timeout: const Duration(seconds: 40),
+    ),
+  );
+
+  Future<OnlinePlayback> playlistPlayUrl(
+    int playlistId,
+    int songId, {
+    MusicPlatform platform = MusicPlatform.netease,
+  }) async => OnlinePlayback.fromJson(
+    await _get(
+      '${platform.apiPrefix}/playlists/$playlistId/songs/$songId/play-url',
       timeout: const Duration(seconds: 40),
     ),
   );

@@ -9,10 +9,10 @@ import 'package:ipod_manager/api/client.dart';
 import 'package:ipod_manager/widgets/qr_login_dialog.dart';
 
 http.Response _json(Map<String, dynamic> body) => http.Response(
-      jsonEncode(body),
-      200,
-      headers: <String, String>{'content-type': 'application/json'},
-    );
+  jsonEncode(body),
+  200,
+  headers: <String, String>{'content-type': 'application/json'},
+);
 
 Map<String, dynamic> _loginState(String state, {required bool finished}) =>
     <String, dynamic>{
@@ -55,7 +55,10 @@ void main() {
             request.method == 'POST') {
           starts += 1;
           return _json(
-            _loginState(starts == 1 ? 'expired' : 'waiting', finished: starts == 1),
+            _loginState(
+              starts == 1 ? 'expired' : 'waiting',
+              finished: starts == 1,
+            ),
           );
         }
         if (request.url.path == '/api/account/login/cancel') {

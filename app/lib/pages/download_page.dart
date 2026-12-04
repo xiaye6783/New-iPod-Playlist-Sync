@@ -26,6 +26,7 @@ import 'package:provider/provider.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -45,8 +46,8 @@ class DownloadPage extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
           child: Row(
             children: <Widget>[
-              const Text(
-                '进度',
+              AppText(
+                context.tr('progress'),
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
               const Spacer(),
@@ -56,8 +57,8 @@ class DownloadPage extends StatelessWidget {
               if (job != null && !job.finished)
                 Text(
                   job.total > 0
-                      ? '${job.title} · ${job.done}/${job.total}'
-                      : '${job.title}${job.stage.isNotEmpty ? ' · ${job.stage}' : ''}',
+                      ? '${context.l10n.jobTitle(job)} · ${job.done}/${job.total}'
+                      : '${context.l10n.jobTitle(job)}${job.stage.isNotEmpty ? ' · ${context.l10n.jobStage(job)}' : ''}',
                   style: TextStyle(
                     fontSize: 12.5,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -97,20 +98,19 @@ class _TaskTabState extends State<_TaskTab> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('取消任务'),
+        title: const AppText('取消任务'),
         content: Text(
-          '确定要取消「${job.title}」吗？\n\n'
-          '任务会在当前项目处理完后停止，不会留下未完成的输出文件。',
+          context.tr('cancelJobBody', {'title': context.l10n.jobTitle(job)}),
           style: const TextStyle(height: 1.6),
         ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('继续任务'),
+            child: const AppText('继续任务'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('取消任务'),
+            child: const AppText('取消任务'),
           ),
         ],
       ),
@@ -132,7 +132,7 @@ class _TaskTabState extends State<_TaskTab> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: AppText(message),
         backgroundColor: error ? StatusColors.error : null,
       ),
     );
@@ -142,13 +142,11 @@ class _TaskTabState extends State<_TaskTab> {
   Widget build(BuildContext context) {
     final job = widget.job;
     if (job == null) {
-      return const Padding(
-        padding: EdgeInsets.all(18),
+      return Padding(
+        padding: const EdgeInsets.all(18),
         child: Notice(
           icon: Icons.download_done_outlined,
-          text:
-              '还没有运行过下载、导入、同步或格式转换任务。\n'
-              '任务开始后，当前阶段、逐项结果和失败原因都会显示在这里。',
+          text: context.tr('progressEmpty'),
         ),
       );
     }
@@ -178,15 +176,14 @@ class _TaskTabState extends State<_TaskTab> {
           Notice(
             icon: Icons.info_outline,
             text: job.kind == 'sync' && job.state == 'done'
-                ? '这次同步没有下载任何歌（歌都在本地了），直接写进了 iPod。\n'
-                      '逐首清单只在「下载」那一环产生；写入的情况看上面的任务卡片。'
-                : '这次任务没有逐首记录。\n失败的曲目会列在上面。',
+                ? context.tr('syncNoDownloadedItems')
+                : context.tr('jobNoItems'),
             color: StatusColors.idle,
           )
         else
-          const Notice(
+          Notice(
             icon: Icons.hourglass_top,
-            text: '这个任务还没开始处理文件，稍等一下就有清单了。',
+            text: context.tr('jobWaitingForItems'),
             color: StatusColors.warn,
           ),
       ],
@@ -198,13 +195,13 @@ class _TaskTabState extends State<_TaskTab> {
     final waiting = snapshot != null && snapshot.queued > 0 && !job.running;
 
     return InfoCard(
-      title: job.title,
-      subtitle: job.stateText,
+      title: context.l10n.jobTitle(job),
+      subtitle: context.l10n.jobState(job.state, fallback: job.stateText),
       trailing: job.finished
           ? null
           : OutlinedButton.icon(
               icon: const Icon(Icons.stop_circle_outlined, size: 17),
-              label: const Text('取消任务'),
+              label: const AppText('取消任务'),
               onPressed: () => _cancel(job),
             ),
       child: Column(
@@ -226,7 +223,7 @@ class _TaskTabState extends State<_TaskTab> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    job.stageLine,
+                    context.l10n.jobStage(job),
                     style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
@@ -235,8 +232,10 @@ class _TaskTabState extends State<_TaskTab> {
                   ),
                 ),
                 if (job.elapsed > 0)
-                  Text(
-                    '已用 ${_duration(job.elapsed)}',
+                  AppText(
+                    context.tr('elapsedValue', {
+                      'value': _duration(context, job.elapsed),
+                    }),
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurfaceVariant,
@@ -249,7 +248,7 @@ class _TaskTabState extends State<_TaskTab> {
           if (job.hasCounts) ...<Widget>[
             Row(
               children: <Widget>[
-                Text(
+                AppText(
                   '${job.done} / ${job.total}',
                   style: const TextStyle(
                     fontSize: 20,
@@ -257,7 +256,7 @@ class _TaskTabState extends State<_TaskTab> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Text(
+                AppText(
                   '${job.percent.toStringAsFixed(0)}%',
                   style: TextStyle(
                     fontSize: 13,
@@ -266,8 +265,10 @@ class _TaskTabState extends State<_TaskTab> {
                 ),
                 const Spacer(),
                 if (job.running && job.etaSeconds != null)
-                  Text(
-                    '还需约 ${_duration(job.etaSeconds!)}',
+                  AppText(
+                    context.tr('etaValue', {
+                      'value': _duration(context, job.etaSeconds!),
+                    }),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: scheme.onSurfaceVariant,
@@ -298,9 +299,8 @@ class _TaskTabState extends State<_TaskTab> {
               ),
             ),
             const SizedBox(height: 10),
-            Text(
-              '这一步拆不成小段（整库重写 / 刷盘），进度条只表示"还在干"。'
-              '它在滚就说明没卡住 —— 这一步请别拔设备。',
+            AppText(
+              context.tr('indeterminateProgressHint'),
               style: TextStyle(
                 fontSize: 12,
                 color: scheme.onSurfaceVariant,
@@ -308,8 +308,8 @@ class _TaskTabState extends State<_TaskTab> {
               ),
             ),
           ] else
-            Text(
-              '没有进度信息',
+            AppText(
+              context.tr('noProgressInfo'),
               style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
             ),
           if (job.running && job.current.isNotEmpty) ...<Widget>[
@@ -323,8 +323,8 @@ class _TaskTabState extends State<_TaskTab> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '${job.runningVerb}：${job.current}',
+                  child: AppText(
+                    '${context.ui(job.runningVerb)}：${job.current}',
                     style: const TextStyle(fontSize: 12.5),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -340,17 +340,17 @@ class _TaskTabState extends State<_TaskTab> {
                 Stat(
                   '成功',
                   '${job.itemsDone}',
-                  unit: '项',
+                  unit: context.tr('itemUnit'),
                   color: StatusColors.ok,
                 ),
                 if (job.itemsFailed > 0)
                   Stat(
                     '失败',
                     '${job.itemsFailed}',
-                    unit: '项',
+                    unit: context.tr('itemUnit'),
                     color: StatusColors.error,
                   ),
-                Stat('耗时', _duration(job.elapsed)),
+                Stat('耗时', _duration(context, job.elapsed)),
               ],
             ),
           ],
@@ -358,9 +358,7 @@ class _TaskTabState extends State<_TaskTab> {
             const SizedBox(height: 10),
             Notice(
               icon: Icons.hourglass_top,
-              text:
-                  '前面还有 ${snapshot.queued} 个任务在排队，这个要等它们跑完。'
-                  '任务会串行执行，以保护账号状态和 iPod 数据完整性。',
+              text: context.tr('queuedJobsHint', {'count': snapshot.queued}),
               color: StatusColors.warn,
             ),
           ],
@@ -368,8 +366,8 @@ class _TaskTabState extends State<_TaskTab> {
             const SizedBox(height: 10),
             Notice(
               icon: Icons.error_outline,
-              title: '任务失败',
-              text: job.error,
+              title: context.tr('jobFailed'),
+              text: context.ui(job.error),
               color: StatusColors.error,
             ),
           ],
@@ -380,20 +378,21 @@ class _TaskTabState extends State<_TaskTab> {
 
   Widget _itemList(JobInfo job) {
     return InfoCard(
-      title: '本次任务',
+      title: context.tr('currentJob'),
       // 成功/失败都写全，别让用户自己数
-      subtitle:
-          '共 ${job.items.length} 项'
-          ' · 成功 ${job.itemsDone}'
-          '${job.itemsFailed > 0 ? ' · 失败 ${job.itemsFailed}' : ''}',
+      subtitle: context.tr('jobItemSummary', {
+        'total': job.items.length,
+        'done': job.itemsDone,
+        'failed': job.itemsFailed,
+      }),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           const SizedBox(height: 2),
           for (final item in job.items) _itemRow(item),
           const SizedBox(height: 10),
-          Text(
-            '要排查问题：设置 → 后端 → 导出诊断记录',
+          AppText(
+            context.tr('diagnosticsHint'),
             style: TextStyle(
               fontSize: 12,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -422,7 +421,7 @@ class _TaskTabState extends State<_TaskTab> {
           const SizedBox(width: 8),
           SizedBox(
             width: 38,
-            child: Text(
+            child: AppText(
               '${item.index}',
               style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
             ),
@@ -431,13 +430,13 @@ class _TaskTabState extends State<_TaskTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(
-                  item.name.isEmpty ? '（没有歌名）' : item.name,
+                AppText(
+                  item.name.isEmpty ? context.tr('untitledTrack') : item.name,
                   style: const TextStyle(fontSize: 13),
                   overflow: TextOverflow.ellipsis,
                 ),
                 if (item.artist.isNotEmpty)
-                  Text(
+                  AppText(
                     item.artist,
                     style: TextStyle(
                       fontSize: 11.5,
@@ -450,8 +449,8 @@ class _TaskTabState extends State<_TaskTab> {
                 if (item.failed && item.reason.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      item.reason,
+                    child: AppText(
+                      context.ui(item.reason),
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: StatusColors.error,
@@ -465,7 +464,7 @@ class _TaskTabState extends State<_TaskTab> {
           Text(
             item.done && item.sizeText.isNotEmpty
                 ? item.sizeText
-                : item.statusText,
+                : context.l10n.jobItemStatus(item),
             style: TextStyle(
               fontSize: 11.5,
               color: item.failed ? StatusColors.error : scheme.onSurfaceVariant,
@@ -476,10 +475,20 @@ class _TaskTabState extends State<_TaskTab> {
     );
   }
 
-  static String _duration(int seconds) {
-    if (seconds < 60) return '$seconds 秒';
+  static String _duration(BuildContext context, int seconds) {
+    if (seconds < 60) {
+      return context.tr('durationSeconds', {'seconds': seconds});
+    }
     final minutes = seconds ~/ 60;
-    if (minutes < 60) return '$minutes 分 ${seconds % 60} 秒';
-    return '${minutes ~/ 60} 小时 ${minutes % 60} 分';
+    if (minutes < 60) {
+      return context.tr('durationMinutesSeconds', {
+        'minutes': minutes,
+        'seconds': seconds % 60,
+      });
+    }
+    return context.tr('durationHoursMinutes', {
+      'hours': minutes ~/ 60,
+      'minutes': minutes % 60,
+    });
   }
 }

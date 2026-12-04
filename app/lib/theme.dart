@@ -5,17 +5,26 @@
 /// 日志区另用等宽（Consolas）。
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 /// 界面正文字体。
-const String kFontFamily = 'Microsoft YaHei';
+String get kFontFamily => Platform.isMacOS ? '.AppleSystemUIFont' : 'Segoe UI';
 
 /// 字体回退链。写多一层是因为不同 Windows 版本上雅黑的全名有两种写法
 /// （"Microsoft YaHei" / "Microsoft YaHei UI"），漏了就 fallback 到默认字体。
 const List<String> kFontFallback = <String>[
+  'PingFang SC',
+  'PingFang TC',
+  'Hiragino Sans',
+  'Apple SD Gothic Neo',
+  'Segoe UI',
   'Microsoft YaHei',
   'Microsoft YaHei UI',
-  'Segoe UI',
+  'Microsoft JhengHei UI',
+  'Yu Gothic UI',
+  'Malgun Gothic',
 ];
 
 /// 日志 / 代码区的等宽字体。

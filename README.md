@@ -2,7 +2,7 @@
   <img src="app/assets/images/app_icon.png" width="120" alt="iPod Playlist Sync 应用图标">
 </p>
 
-# New-iPod-Playlist-Sync
+# iPod-Playlist-Sync
 
 一个面向经典 iPod 的桌面端音乐与媒体管理工具，支持 macOS 和 Windows。
 
@@ -20,37 +20,55 @@
 
 | 系统 | 最低版本 | 支持架构 | 当前状态 |
 | --- | --- | --- | --- |
-| macOS | **macOS 12 Monterey** | Intel x86_64、Apple Silicon arm64 | 已构建并验证 Universal App |
-| Windows | **Windows 10 64 位** | x86_64（x64） | 已打包，并在 Windows 10/11 完成功能测试 |
+| macOS | **macOS 11 Big Sur** | Intel x86_64、Apple Silicon arm64 | 0.4.1 已构建并验证 Universal App 的部署目标 |
+| Windows | **Windows 10 64 位** | x86_64（x64） | 0.4.1 已使用 Windows 原生工具链构建 |
 | Windows 11 ARM | Windows 11 | 通过系统的 x64 仿真运行 | 可使用 x64 包；不是原生 ARM64 构建 |
 | Windows 7/8.1 | - | - | 不支持 |
 | Windows 32 位 | - | x86 | 不支持 |
 
-macOS 的最低版本由 Xcode 工程、Podfile 和发行构建脚本统一设置为 `12.0`。低于
-macOS 12 的系统无法保证启动或正常运行。
+macOS 的最低版本由 Xcode 工程、Podfile 和发行构建脚本统一设置为 `11.0`。构建器会
+检查安装包内全部 Mach-O 二进制，任何依赖要求高于 macOS 11 都会使构建失败。
 
 ### 发行包
 
 macOS Universal（Intel 与 Apple Silicon 通用）：
 
 ```text
-dist/iPod-Playlist-Sync-macOS-Universal.zip
+dist/iPod-Playlist-Sync-macOS-0.4.1-Universal.zip
 ```
 
 Windows 10/11 x64：
 
 ```text
-release/iPod-Playlist-Sync-v0.4.0-windows-x64.zip
+release/iPod-Playlist-Sync-v0.4.1-windows-x64.zip
 ```
 
-完整源码：
+0.4.1 的完整更新内容、系统要求、安装步骤和校验信息见
+[0.4.1 发布说明](release/0.4.1-发布说明.md)。
+
+完整源码与两平台发行产物：
 
 ```text
-dist/iPod-Playlist-Sync-Source-0.4.0.zip
+dist/iPod-Playlist-Sync-Source-0.4.1-with-Releases.zip
 ```
+
+发行文件校验：
+
+| 文件 | 大小 | SHA-256 |
+| --- | ---: | --- |
+| `iPod-Playlist-Sync-macOS-0.4.1-Universal.zip` | 252,135,406 字节 | `7dc14af8c44996bd2226b741baaa253f9689f921292d5afa61b002e262437a78` |
+| `iPod-Playlist-Sync-v0.4.1-windows-x64.zip` | 141,677,918 字节 | `1bb052cf032cb8bf91860fa71032f006c77c8ac07e48aed18552283ce0f09fbe` |
 
 发行包已经包含应用运行所需的 Python、Node.js、FFmpeg 和相关依赖，不需要用户另外
 安装 Python、Flutter、uv 或 Node.js。
+
+### 0.4.1 更新摘要
+
+- 补全简体中文、繁體中文、English、日本語和한국어五种界面语言，任务、状态和设备管理文案会跟随界面语言显示。
+- 改善启动时的 iPod 后台扫描和状态刷新，避免慢速设备读取被误报为后端超时。
+- 修复安全弹出后的设备状态、二维码登录弹窗关闭后的后台任务，以及 Windows 平台提示不符合系统习惯的问题。
+- 修复编辑 iPod 曲目信息时只更新数据库、没有把标题、艺人、专辑、发行日期和歌词写回媒体文件的问题。
+- Windows 应用数据目录统一为 `%APPDATA%\com.xiaye.ipod-playlist-sync\data`，并保留旧目录数据迁移能力。
 
 ## 主要功能
 
@@ -108,7 +126,7 @@ dist/iPod-Playlist-Sync-Source-0.4.0.zip
 
 ### macOS
 
-1. 解压 `iPod-Playlist-Sync-macOS-Universal.zip`。
+1. 解压 `iPod-Playlist-Sync-macOS-0.4.1-Universal.zip`。
 2. 打开 `iPod Playlist Sync.app`。
 3. 如果系统阻止首次启动，请在 Finder 中右键应用并选择“打开”，或前往
    “系统设置 → 隐私与安全性”允许打开。
@@ -118,12 +136,13 @@ Developer ID 证书重新签名并进行公证。
 
 ### Windows
 
-1. 解压 `iPod-Playlist-Sync-v0.4.0-windows-x64.zip`，不要直接在压缩包内运行。
+1. 解压 `iPod-Playlist-Sync-v0.4.1-windows-x64.zip`，不要直接在压缩包内运行。
 2. 双击 `ipod_manager.exe`。
 3. 插入 iPod 后，等待设备出现在文件资源管理器和应用顶部状态栏中。
 
-Windows 版本已经完成打包和功能测试。Windows 11 ARM 设备可通过系统自带的 x64 仿真
-运行该安装包；当前不提供原生 ARM64 或 32 位 x86 版本。
+本次 Windows 0.4.1 包已使用 Windows 10/11 与 Visual Studio C++ 原生工具链构建。
+Windows 11 ARM 设备可通过系统自带的 x64 仿真运行 x64 安装包；当前不提供原生
+ARM64 或 32 位 x86 版本。
 
 ### 基本流程
 
@@ -151,7 +170,7 @@ Windows 版本已经完成打包和功能测试。Windows 11 ARM 设备可通过
 
 - Python 3.11 或更高版本及 [uv](https://docs.astral.sh/uv/)
 - Flutter SDK
-- macOS：Xcode，系统版本 macOS 12 或更高
+- macOS：Xcode；发行构建固定使用 Flutter 3.35.7
 - Windows：Visual Studio 2022，并安装“使用 C++ 的桌面开发”工作负载
 
 安装后端依赖并运行环境检查：
@@ -182,16 +201,17 @@ IPOD_MANAGER_EXTERNAL_BACKEND=1 flutter run -d macos
 
 ### macOS Universal
 
-必须在安装了 Xcode 的 macOS 12 或更高版本主机上执行：
+必须在安装了 Xcode 和 Flutter 3.35.7 的 macOS 主机上执行：
 
 ```bash
 env -u PYTHONPATH uv run python3.11 tools/build_macos_release.py --arch universal
 ```
 
-构建器会检查应用包内原生二进制是否同时包含 `arm64` 和 `x86_64`，完成签名验证后输出：
+构建器会检查应用包内原生二进制是否同时包含 `arm64` 和 `x86_64`，并确认每个
+Mach-O 的最低系统版本不高于 macOS 11，完成签名验证后输出：
 
 ```text
-dist/iPod-Playlist-Sync-macOS-Universal.zip
+dist/iPod-Playlist-Sync-macOS-0.4.1-Universal.zip
 ```
 
 ### Windows x64
@@ -200,7 +220,7 @@ dist/iPod-Playlist-Sync-macOS-Universal.zip
 
 ```powershell
 uv run python tools/build_windows_release.py --arch x64
-uv run python tools/package_release.py --version 0.4.0 --arch x64 --skip-build
+uv run python tools/package_release.py --version 0.4.1 --arch x64 --skip-build
 ```
 
 详细构建和真机验收步骤见 [release/打包说明.md](release/打包说明.md)。
@@ -208,11 +228,13 @@ uv run python tools/package_release.py --version 0.4.0 --arch x64 --skip-build
 ### 源码包
 
 ```bash
-uv run python tools/package_source.py --version 0.4.0
+uv run python tools/package_source.py --version 0.4.1
+uv run python tools/package_source.py --version 0.4.1 --include-release-artifacts
 ```
 
 源码归档会排除账号数据库、登录态、歌曲缓存、虚拟环境、本机构建缓存、Pods、旧发行包
-和其它生成文件。
+和其它生成文件。第二条命令生成 `with-Releases` 完整包，并在归档中的 `dist/` 和
+`release/` 目录附带当前版本的 macOS Universal 与 Windows x64 发行包。
 
 ## 测试
 

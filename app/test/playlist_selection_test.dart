@@ -10,6 +10,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +23,7 @@ import 'package:provider/provider.dart';
 import 'package:ipod_manager/api/client.dart';
 import 'package:ipod_manager/api/models.dart';
 import 'package:ipod_manager/pages/playlist_page.dart';
+import 'package:ipod_manager/services/media_playback.dart';
 import 'package:ipod_manager/state/app_state.dart';
 import 'package:ipod_manager/theme.dart';
 
@@ -207,6 +209,15 @@ ApiClient fakeApi(
           status: uri.queryParameters['status'] ?? 'all',
           search: uri.queryParameters['search'] ?? '',
         );
+      } else if (uri.path.endsWith('/play-url')) {
+        data = <String, dynamic>{
+          'song_id': 1000,
+          'url': 'https://media.test/song.mp3',
+          'quality': 'standard',
+          'platform': uri.path.startsWith('/api/qqmusic')
+              ? 'qqmusic'
+              : 'netease',
+        };
       } else if (uri.path == '/api/cache/remove') {
         // 删本地那份。真正的删除在后端作业里做，这里只回执。
         data = <String, dynamic>{
@@ -302,11 +313,19 @@ Future<void> rightClick(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> pumpPlaylists(WidgetTester tester, ApiClient api) async {
+Future<void> pumpPlaylists(
+  WidgetTester tester,
+  ApiClient api, {
+  MediaPlaybackController? media,
+}) async {
   useRealisticWindow(tester);
   await tester.pumpWidget(
-    ChangeNotifierProvider<AppState>(
-      create: (_) => AppState(api: api),
+    MultiProvider(
+      providers: <ChangeNotifierProvider<ChangeNotifier>>[
+        ChangeNotifierProvider<AppState>(create: (_) => AppState(api: api)),
+        if (media != null)
+          ChangeNotifierProvider<MediaPlaybackController>.value(value: media),
+      ],
       child: MaterialApp(
         theme: buildTheme(),
         home: const Scaffold(body: PlaylistPage()),
@@ -317,6 +336,64 @@ Future<void> pumpPlaylists(WidgetTester tester, ApiClient api) async {
 }
 
 void main() {
+  group('在线播放', () {
+    late Directory temporaryDirectory;
+    late MediaPlaybackController media;
+
+    setUp(() async {
+      temporaryDirectory = await Directory.systemTemp.createTemp(
+        'playlist-playback-test-',
+      );
+      media = MediaPlaybackController(
+        temporaryDirectory: () async => temporaryDirectory,
+        httpClientFactory: () =>
+            MockClient((_) async => http.Response.bytes(<int>[1, 2, 3], 200)),
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('com.ipodplaylistsync/media'),
+            (_) async => null,
+          );
+    });
+
+    tearDown(() async {
+      media.dispose();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('com.ipodplaylistsync/media'),
+            null,
+          );
+      await temporaryDirectory.delete(recursive: true);
+    });
+
+    testWidgets('网易云歌曲使用网易云播放地址接口', (tester) async {
+      final rec = Recorder();
+      await pumpPlaylists(tester, fakeApi(rec), media: media);
+
+      await tester.tap(find.byTooltip('播放').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(rec.paths, contains('GET /api/playlists/100/songs/1000/play-url'));
+    });
+
+    testWidgets('QQ 音乐歌曲使用 QQ 播放地址接口', (tester) async {
+      final rec = Recorder();
+      await pumpPlaylists(tester, fakeApi(rec), media: media);
+      await tester.tap(find.text('QQ 音乐'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('播放').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        rec.paths,
+        contains('GET /api/qqmusic/playlists/100/songs/1000/play-url'),
+      );
+    });
+  });
+
   group('平台隔离', () {
     testWidgets('切到 QQ 音乐后使用独立接口并清空原选择', (tester) async {
       final rec = Recorder();

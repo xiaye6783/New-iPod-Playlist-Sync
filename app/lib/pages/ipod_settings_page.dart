@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+
+import '../l10n/app_localizations.dart';
 import 'package:provider/provider.dart';
 
 import '../api/client.dart';
@@ -13,6 +15,23 @@ import '../services/file_picker.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+
+@visibleForTesting
+({String title, String text})? deviceNotFoundNotice(
+  DeviceInfo info,
+  AppLocalizations l10n, {
+  required bool windows,
+}) {
+  final notFound =
+      !info.connected ||
+      isDeviceNotFoundMessage(info.error) ||
+      isDeviceNotFoundMessage(info.hint);
+  if (!notFound) return null;
+  return (
+    title: l10n.deviceNotFoundTitle(),
+    text: l10n.deviceNotFoundHint(windows: windows),
+  );
+}
 
 class IpodSettingsPage extends StatefulWidget {
   const IpodSettingsPage({super.key});
@@ -48,7 +67,7 @@ class _IpodSettingsPageState extends State<IpodSettingsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: AppText(message),
         backgroundColor: error ? StatusColors.error : null,
       ),
     );
@@ -61,7 +80,7 @@ class _IpodSettingsPageState extends State<IpodSettingsPage> {
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('修改 iPod 名称'),
+        title: const AppText('修改 iPod 名称'),
         content: SizedBox(
           width: 460,
           child: Column(
@@ -72,7 +91,7 @@ class _IpodSettingsPageState extends State<IpodSettingsPage> {
                 controller: controller,
                 autofocus: true,
                 maxLength: 120,
-                decoration: const InputDecoration(labelText: 'iPod 名称'),
+                decoration: InputDecoration(labelText: context.ui('iPod 名称')),
                 onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
               ),
               const SizedBox(height: 10),
@@ -87,11 +106,11 @@ class _IpodSettingsPageState extends State<IpodSettingsPage> {
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
+            child: const AppText('取消'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('确认修改'),
+            child: const AppText('确认修改'),
           ),
         ],
       ),
@@ -127,7 +146,7 @@ class _IpodSettingsPageState extends State<IpodSettingsPage> {
               subtitle: '设备身份、磁盘格式与存储空间',
               action: IconButton(
                 icon: const Icon(Icons.refresh, size: 20),
-                tooltip: '重新读取',
+                tooltip: context.ui('重新读取'),
                 onPressed: state.loading ? null : state.refreshDevice,
               ),
             ),
@@ -176,19 +195,16 @@ class _QueueControlsState extends State<_QueueControls> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('取消排队任务'),
-        content: Text(
-          '将取消当前等待中的 ${snapshot.queued} 个任务。\n\n'
-          '正在执行的任务不会被取消，已完成的历史记录也不会删除。',
-        ),
+        title: Text(ctx.tr('queueCancelTitle')),
+        content: Text(ctx.tr('queueCancelBody', {'count': snapshot.queued})),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('暂不取消'),
+            child: Text(ctx.tr('queueKeep')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('取消排队任务'),
+            child: Text(ctx.tr('queueCancelConfirm')),
           ),
         ],
       ),
@@ -210,7 +226,7 @@ class _QueueControlsState extends State<_QueueControls> {
   void _toast(String text, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(text),
+        content: AppText(text),
         backgroundColor: error ? StatusColors.error : null,
       ),
     );
@@ -228,7 +244,7 @@ class _QueueControlsState extends State<_QueueControls> {
       subtitle: 'iPod 读写、导入、同步和转换任务统一按顺序执行。卡顿时可取消尚未开始的排队任务。',
       trailing: IconButton(
         icon: const Icon(Icons.refresh, size: 19),
-        tooltip: '刷新任务队列',
+        tooltip: context.ui('刷新任务队列'),
         onPressed: _busy ? null : _refresh,
       ),
       child: Column(
@@ -238,11 +254,13 @@ class _QueueControlsState extends State<_QueueControls> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.sync),
-              title: Text('正在执行：${running.title}'),
+              title: Text(
+                context.tr('queueRunning', {
+                  'title': context.l10n.jobTitle(running),
+                }),
+              ),
               subtitle: Text(
-                running.stageLine.isEmpty
-                    ? running.stateText
-                    : running.stageLine,
+                context.l10n.jobStage(running),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -264,14 +282,14 @@ class _QueueControlsState extends State<_QueueControls> {
                           if (mounted) setState(() => _busy = false);
                         }
                       },
-                child: const Text('停止当前任务'),
+                child: Text(context.tr('queueStopCurrent')),
               ),
             )
           else
-            const ListTile(
+            ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.check_circle_outline),
-              title: Text('当前没有正在执行的任务'),
+              leading: const Icon(Icons.check_circle_outline),
+              title: Text(context.tr('queueNoRunning')),
             ),
           const Divider(height: 8),
           Row(
@@ -283,12 +301,16 @@ class _QueueControlsState extends State<_QueueControls> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(queued > 0 ? '排队中：$queued 个任务' : '没有等待中的任务'),
+                child: Text(
+                  queued > 0
+                      ? context.tr('queueQueuedCount', {'count': queued})
+                      : context.tr('queueNoWaiting'),
+                ),
               ),
               OutlinedButton.icon(
                 onPressed: _busy || queued == 0 ? null : _cancelQueued,
                 icon: const Icon(Icons.clear_all, size: 17),
-                label: const Text('取消排队'),
+                label: Text(context.tr('queueCancel')),
               ),
             ],
           ),
@@ -298,7 +320,7 @@ class _QueueControlsState extends State<_QueueControls> {
               Padding(
                 padding: const EdgeInsets.only(left: 28, top: 3),
                 child: Text(
-                  '• ${job.title}',
+                  '• ${context.l10n.jobTitle(job)}',
                   style: Theme.of(context).textTheme.bodySmall,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -308,7 +330,7 @@ class _QueueControlsState extends State<_QueueControls> {
             Padding(
               padding: const EdgeInsets.only(left: 28, top: 4),
               child: Text(
-                '还有 ${queued - queuedJobs.length} 个排队任务',
+                context.tr('queueMore', {'count': queued - queuedJobs.length}),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -319,14 +341,14 @@ class _QueueControlsState extends State<_QueueControls> {
 }
 
 enum _ContentKind {
-  contacts('contacts', '通讯录', Icons.contacts_outlined),
-  calendars('calendars', '日历', Icons.calendar_month_outlined),
-  tasks('tasks', '待办事项', Icons.task_alt_outlined),
-  notes('notes', '备忘录', Icons.note_alt_outlined);
+  contacts('contacts', 'contentContacts', Icons.contacts_outlined),
+  calendars('calendars', 'contentCalendars', Icons.calendar_month_outlined),
+  tasks('tasks', 'contentTasks', Icons.task_alt_outlined),
+  notes('notes', 'contentNotes', Icons.note_alt_outlined);
 
-  const _ContentKind(this.apiValue, this.label, this.icon);
+  const _ContentKind(this.apiValue, this.labelKey, this.icon);
   final String apiValue;
-  final String label;
+  final String labelKey;
   final IconData icon;
 }
 
@@ -356,8 +378,9 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
     unawaited(_load());
   }
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: AppText(text)));
 
   Future<void> _load() async {
     setState(() => _loading = true);
@@ -372,6 +395,7 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
   }
 
   Future<void> _import() async {
+    final l10n = context.l10n;
     final paths = await _picker.pickDeviceContentFiles(_kind.apiValue);
     if (paths.isEmpty) return;
     try {
@@ -383,25 +407,38 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('导入${_kind.label}'),
+          title: Text(
+            context.tr('confirmImportNamed', {
+              'kind': context.tr(_kind.labelKey),
+            }),
+          ),
           content: Text(
-            '将写入 ${preview['count']} 个文件，共 ${preview['size_text']}。',
+            context.tr('writeFilesSummary', {
+              'count': preview['count'],
+              'size': preview['size_text'],
+            }),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: const AppText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认导入'),
+              child: const AppText('确认导入'),
             ),
           ],
         ),
       );
       if (confirmed != true) return;
       await _api.importDeviceContent(_kind.apiValue, paths);
-      _message('已加入队列：导入${_kind.label}');
+      _message(
+        l10n.localizedJobTitle(
+          raw: '',
+          key: 'jobTitleImportDeviceContent',
+          args: {'count': preview['count'] ?? paths.length},
+        ),
+      );
     } catch (error) {
       _message(error.toString());
     }
@@ -413,7 +450,7 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
     final submitted = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('新建备忘录'),
+        title: const AppText('新建备忘录'),
         content: SizedBox(
           width: 480,
           child: Column(
@@ -422,15 +459,15 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
               TextField(
                 controller: title,
                 autofocus: true,
-                decoration: const InputDecoration(labelText: '标题'),
+                decoration: InputDecoration(labelText: context.ui('标题')),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: content,
                 minLines: 5,
                 maxLines: 10,
-                decoration: const InputDecoration(
-                  labelText: '内容',
+                decoration: InputDecoration(
+                  labelText: context.ui('内容'),
                   alignLabelWithHint: true,
                 ),
               ),
@@ -440,11 +477,11 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
+            child: const AppText('取消'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('创建'),
+            child: const AppText('创建'),
           ),
         ],
       ),
@@ -462,6 +499,7 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
   }
 
   Future<void> _editItem(Map<String, dynamic> item) async {
+    final l10n = context.l10n;
     final id = item['id']?.toString() ?? '';
     if (id.isEmpty) return;
     try {
@@ -476,7 +514,9 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
       final submitted = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('编辑${_kind.label}'),
+          title: Text(
+            context.tr('editNamed', {'kind': context.tr(_kind.labelKey)}),
+          ),
           content: SizedBox(
             width: 560,
             child: Column(
@@ -484,7 +524,7 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
               children: [
                 TextField(
                   controller: name,
-                  decoration: const InputDecoration(labelText: '文件名'),
+                  decoration: InputDecoration(labelText: context.ui('文件名')),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -493,7 +533,9 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
                   minLines: 12,
                   maxLines: 24,
                   decoration: InputDecoration(
-                    labelText: _kind == _ContentKind.notes ? '内容' : '文件内容',
+                    labelText: context.ui(
+                      _kind == _ContentKind.notes ? '内容' : '文件内容',
+                    ),
                     alignLabelWithHint: true,
                   ),
                 ),
@@ -503,11 +545,11 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: const AppText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('保存'),
+              child: const AppText('保存'),
             ),
           ],
         ),
@@ -519,7 +561,13 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
           content.text,
           name.text,
         );
-        _message('已加入队列：保存${_kind.label}');
+        _message(
+          l10n.localizedJobTitle(
+            raw: '',
+            key: 'jobTitleEditDeviceContent',
+            args: {'kind': l10n.text(_kind.labelKey), 'name': name.text},
+          ),
+        );
       }
       content.dispose();
       name.dispose();
@@ -530,6 +578,8 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
 
   Future<void> _delete() async {
     if (_selected.isEmpty) return;
+    final l10n = context.l10n;
+    final selectedCount = _selected.length;
     try {
       final preview = await _api.deviceContentDeletePreview(
         _kind.apiValue,
@@ -539,18 +589,25 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('删除${_kind.label}'),
+          title: Text(
+            context.tr('confirmDeleteNamed', {
+              'kind': context.tr(_kind.labelKey),
+            }),
+          ),
           content: Text(
-            '将永久删除 ${preview['count']} 个文件，共 ${preview['size_text']}。',
+            context.tr('permanentDeleteFilesSummary', {
+              'count': preview['count'],
+              'size': preview['size_text'],
+            }),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: const AppText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认删除'),
+              child: const AppText('确认删除'),
             ),
           ],
         ),
@@ -562,7 +619,13 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
         previewId: preview['preview_id'].toString(),
       );
       _selected.clear();
-      _message('已加入队列：删除${_kind.label}');
+      _message(
+        l10n.localizedJobTitle(
+          raw: '',
+          key: 'jobTitleDeleteDeviceContent',
+          args: {'count': preview['count'] ?? selectedCount},
+        ),
+      );
     } catch (error) {
       _message(error.toString());
     }
@@ -591,7 +654,7 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
                 ButtonSegment(
                   value: kind,
                   icon: Icon(kind.icon),
-                  label: Text(kind.label),
+                  label: Text(context.tr(kind.labelKey)),
                 ),
             ],
             selected: {_kind},
@@ -608,29 +671,35 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
                     ? (_kind == _ContentKind.notes ? _createNote : _import)
                     : null,
                 icon: const Icon(Icons.add),
-                label: Text(
-                  _kind == _ContentKind.notes ? '新建备忘录' : '导入${_kind.label}',
+                label: AppText(
+                  _kind == _ContentKind.notes
+                      ? '新建备忘录'
+                      : context.tr('importMedia', {
+                          'media': context.tr(_kind.labelKey),
+                        }),
                 ),
               ),
               const SizedBox(width: 8),
               IconButton(
                 onPressed: _loading ? null : _load,
                 icon: const Icon(Icons.refresh),
-                tooltip: '重新读取',
+                tooltip: context.ui('重新读取'),
               ),
               const Spacer(),
               if (_selected.isNotEmpty)
                 OutlinedButton.icon(
                   onPressed: _delete,
                   icon: const Icon(Icons.delete_outline),
-                  label: Text('删除 ${_selected.length} 个'),
+                  label: Text(
+                    context.tr('deleteCount', {'count': _selected.length}),
+                  ),
                 ),
             ],
           ),
           const SizedBox(height: 6),
           if (_items.isEmpty && !_loading)
             Text(
-              '设备上还没有${_kind.label}文件。',
+              context.tr('emptyMedia', {'media': context.tr(_kind.labelKey)}),
               style: Theme.of(context).textTheme.bodySmall,
             )
           else
@@ -649,11 +718,13 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
                         })
                       : null,
                 ),
-                title: Text(item['name'].toString()),
-                subtitle: Text(item['size_text'].toString()),
+                title: AppText(item['name'].toString()),
+                subtitle: AppText(item['size_text'].toString()),
                 trailing: IconButton(
                   icon: const Icon(Icons.edit_outlined),
-                  tooltip: '编辑${_kind.label}',
+                  tooltip: context.tr('editNamed', {
+                    'kind': context.tr(_kind.labelKey),
+                  }),
                   onPressed: supported ? () => _editItem(item) : null,
                 ),
                 onTap: supported
@@ -668,7 +739,7 @@ class _DeviceContentManagerState extends State<_DeviceContentManager> {
           if ((_data['note']?.toString() ?? '').isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(
+              child: AppText(
                 _data['note'].toString(),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -696,11 +767,17 @@ class _DeviceDetails extends StatelessWidget {
     if (data == null) {
       return const Notice(icon: Icons.info_outline, text: '还没有设备信息，请刷新。');
     }
-    if (!data.connected) {
+    final notFound = deviceNotFoundNotice(
+      data,
+      context.l10n,
+      windows: Platform.isWindows,
+    );
+    if (notFound != null) {
       return Notice(
         icon: Icons.usb_off,
-        title: data.error.isEmpty ? '未检测到 iPod' : data.error,
-        text: data.hint,
+        title: notFound.title,
+        text: notFound.text,
+        alreadyLocalized: true,
       );
     }
     final identity = data.identity;
@@ -720,7 +797,9 @@ class _DeviceDetails extends StatelessWidget {
           subtitle: identity.displayName,
           trailing: IconButton(
             icon: const Icon(Icons.edit_outlined, size: 19),
-            tooltip: data.canEdit('name') ? '修改 iPod 名称' : '当前设备不能修改名称',
+            tooltip: context.ui(
+              data.canEdit('name') ? '修改 iPod 名称' : '当前设备不能修改名称',
+            ),
             onPressed: busy || !data.canEdit('name')
                 ? null
                 : () => onRename(data),
@@ -797,7 +876,9 @@ class _StorageCard extends StatelessWidget {
           ),
           const SizedBox(height: 7),
           Text(
-            '已用 ${storage.usedPercent.toStringAsFixed(1)}%',
+            context.tr('storageUsedPercent', {
+              'percent': storage.usedPercent.toStringAsFixed(1),
+            }),
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
         ],

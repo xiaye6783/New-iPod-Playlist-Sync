@@ -20,6 +20,8 @@ import 'package:provider/provider.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../state/app_state.dart';
+import '../l10n/app_localizations.dart';
+import '../services/media_playback.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/context_menu.dart';
@@ -44,7 +46,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_loadPlatforms()));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_loadPlatforms()),
+    );
   }
 
   Future<void> _loadPlatforms() async {
@@ -61,10 +65,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
       setState(() {
         // 后端没有账号时保持当前值，便于显示登录引导；有账号时只显示已登录平台。
         _loggedInPlatforms = legacyFallback
-            ? <MusicPlatform>[
-                MusicPlatform.netease,
-                MusicPlatform.qqmusic,
-              ]
+            ? <MusicPlatform>[MusicPlatform.netease, MusicPlatform.qqmusic]
             : platforms;
         if (_loggedInPlatforms!.isNotEmpty &&
             !_loggedInPlatforms!.contains(_platform)) {
@@ -77,10 +78,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
     } catch (_) {
       // 兼容旧后端和单元测试夹具；真实后端会始终提供这个接口。
       if (mounted) {
-        setState(() => _loggedInPlatforms = <MusicPlatform>[
-          MusicPlatform.netease,
-          MusicPlatform.qqmusic,
-        ]);
+        setState(
+          () => _loggedInPlatforms = <MusicPlatform>[
+            MusicPlatform.netease,
+            MusicPlatform.qqmusic,
+          ],
+        );
         await _load();
       }
     }
@@ -132,10 +135,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         width: double.infinity,
                         child: SegmentedButton<MusicPlatform>(
                           segments: platforms
-                              .map((platform) => ButtonSegment<MusicPlatform>(
-                                    value: platform,
-                                    label: Text(platform.label),
-                                  ))
+                              .map(
+                                (platform) => ButtonSegment<MusicPlatform>(
+                                  value: platform,
+                                  label: AppText(platform.label),
+                                ),
+                              )
                               .toList(growable: false),
                           selected: <MusicPlatform>{_platform},
                           onSelectionChanged: _loading
@@ -156,9 +161,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     padding: const EdgeInsets.fromLTRB(14, 6, 8, 8),
                     child: Row(
                       children: <Widget>[
-                        const Text(
-                          '歌单',
-                          style: TextStyle(
+                        AppText(
+                          context.tr('playlist'),
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
@@ -166,9 +171,9 @@ class _PlaylistPageState extends State<PlaylistPage> {
                         const Spacer(),
                         if (data != null && data.cached)
                           Tooltip(
-                            message: '10 分钟内的缓存。点刷新可以强制重新读取。',
-                            child: Text(
-                              '缓存',
+                            message: context.tr('playlistCacheHint'),
+                            child: AppText(
+                              context.tr('cache'),
                               style: TextStyle(
                                 fontSize: 11,
                                 color: scheme.onSurfaceVariant,
@@ -177,7 +182,7 @@ class _PlaylistPageState extends State<PlaylistPage> {
                           ),
                         IconButton(
                           icon: const Icon(Icons.refresh, size: 18),
-                          tooltip: '重新读取（会打一次接口）',
+                          tooltip: context.tr('refresh'),
                           onPressed: _loading
                               ? null
                               : () => _load(refresh: true),
@@ -186,18 +191,20 @@ class _PlaylistPageState extends State<PlaylistPage> {
                     ),
                   ),
                   const Divider(height: 1),
-                  Expanded(child: platforms == null
-                      ? const LoadingLine(text: '正在读取登录平台…')
-                      : platforms.isEmpty
-                          ? const Padding(
-                              padding: EdgeInsets.all(14),
-                              child: Notice(
-                                icon: Icons.account_circle_outlined,
-                                title: '还没有登录音乐平台',
-                                text: '请先到“账号”菜单登录网易云音乐或 QQ 音乐。',
-                              ),
-                            )
-                          : _list()),
+                  Expanded(
+                    child: platforms == null
+                        ? LoadingLine(text: context.tr('loadingPlatforms'))
+                        : platforms.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Notice(
+                              icon: Icons.account_circle_outlined,
+                              title: context.tr('noPlatform'),
+                              text: context.tr('loginFirst'),
+                            ),
+                          )
+                        : _list(),
+                  ),
                 ],
               ),
             ),
@@ -222,19 +229,22 @@ class _PlaylistPageState extends State<PlaylistPage> {
         padding: const EdgeInsets.all(14),
         child: Notice(
           icon: Icons.error_outline,
-          title: '读不到歌单',
+          title: context.tr('readPlaylistFailed'),
           text: _error!,
           color: StatusColors.error,
-          action: TextButton(onPressed: () => _load(), child: const Text('重试')),
+          action: TextButton(
+            onPressed: () => _load(),
+            child: AppText(context.tr('retry')),
+          ),
         ),
       );
     }
 
     final data = _data;
     if (data == null) {
-      return const Padding(
-        padding: EdgeInsets.all(14),
-        child: LoadingLine(text: '正在读取歌单…'),
+      return Padding(
+        padding: const EdgeInsets.all(14),
+        child: LoadingLine(text: context.tr('loadingPlaylists')),
       );
     }
     if (data.loading) {
@@ -242,19 +252,24 @@ class _PlaylistPageState extends State<PlaylistPage> {
         padding: const EdgeInsets.all(14),
         child: Notice(
           icon: Icons.hourglass_top,
-          title: '正在排队',
-          text: data.message.isEmpty ? '前面有作业在跑，歌单要排在它后面。' : data.message,
+          title: context.tr('queued'),
+          text: data.message.isEmpty
+              ? context.tr('playlistQueuedHint')
+              : data.message,
           color: StatusColors.warn,
-          action: TextButton(onPressed: () => _load(), child: const Text('重试')),
+          action: TextButton(
+            onPressed: () => _load(),
+            child: AppText(context.tr('retry')),
+          ),
         ),
       );
     }
     if (data.playlists.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(14),
+      return Padding(
+        padding: const EdgeInsets.all(14),
         child: Notice(
           icon: Icons.queue_music_outlined,
-          text: '这个账号下没有歌单。还没登录的话，先到“账号”菜单扫码登录。',
+          text: context.tr('emptyAccountPlaylists'),
         ),
       );
     }
@@ -273,8 +288,10 @@ class _PlaylistPageState extends State<PlaylistPage> {
             color: playlist.liked ? StatusColors.error : null,
           ),
           title: Text(playlist.name, style: const TextStyle(fontSize: 13)),
-          subtitle: Text(
-            '${playlist.trackCount} 首',
+          subtitle: AppText(
+            context.tr('tracks', <String, Object>{
+              'count': playlist.trackCount,
+            }),
             style: const TextStyle(fontSize: 11.5),
           ),
           onTap: () => setState(() => _selected = playlist),
@@ -287,8 +304,8 @@ class _PlaylistPageState extends State<PlaylistPage> {
     final playlist = _selected;
     if (playlist == null) {
       return Center(
-        child: Text(
-          '从左边选一个歌单',
+        child: AppText(
+          context.tr('choosePlaylist'),
           style: TextStyle(
             fontSize: 13,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -338,6 +355,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
 
   /// 勾选的曲子。**跨页保持**——翻页不该清空。
   final Set<int> _selected = <int>{};
+  final Set<int> _playLoading = <int>{};
 
   /// 作业提交后排的那次"过一会儿自动刷新"。
   ///
@@ -449,10 +467,41 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: AppText(message),
         backgroundColor: error ? StatusColors.error : null,
       ),
     );
+  }
+
+  String _playSource(SongRow song) =>
+      '${widget.platform.name}:${widget.playlist.id}:${song.id}';
+
+  Future<void> _togglePlayback(SongRow song) async {
+    final media = context.read<MediaPlaybackController?>();
+    if (media == null) return;
+    final l10n = context.l10n;
+    final source = _playSource(song);
+    if (media.isCurrent(source) && !media.loading) {
+      try {
+        await media.toggleCurrent(source);
+      } catch (error) {
+        _toast(l10n.text('playFailed', {'error': error}), error: true);
+      }
+      return;
+    }
+    setState(() => _playLoading.add(song.id));
+    try {
+      final playback = await _api.playlistPlayUrl(
+        widget.playlist.id,
+        song.id,
+        platform: widget.platform,
+      );
+      await media.toggleUrl(source, playback.url);
+    } catch (error) {
+      _toast(l10n.text('playFailed', {'error': error}), error: true);
+    } finally {
+      if (mounted) setState(() => _playLoading.remove(song.id));
+    }
   }
 
   /// 从电脑上删掉这几首的本地文件。
@@ -463,6 +512,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
   /// 删本地文件是**破坏性**的（想再听要重新下载，又是网易云请求），
   /// 所以先弹确认。空集也会被后端拒（400），这里先挡住省一次往返。
   Future<void> _removeLocal(List<int> ids) async {
+    final l10n = context.l10n;
     if (ids.isEmpty) {
       _toast('还没有选任何歌', error: true);
       return;
@@ -471,19 +521,19 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('删除 ${ids.length} 首的本地文件'),
+        title: Text(context.tr('removeLocalTitle', {'count': ids.length})),
         content: SizedBox(
           width: 470,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text(
+              const AppText(
                 '删的是电脑上那份。iPod 上已经同步进去的歌不受影响。',
                 style: TextStyle(fontSize: 13.5, height: 1.7),
               ),
               const SizedBox(height: 8),
-              const Text(
+              const AppText(
                 '其中本地确实有文件的会被删掉，本地没有的自动跳过。'
                 '以后再想听要重新下载（会再走一次网易云请求）。',
                 style: TextStyle(fontSize: 12.5, height: 1.7),
@@ -495,14 +545,16 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
           // 「取消」放前面：手滑按回车不该删文件
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: const AppText('取消'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('删除 ${ids.length} 首'),
+            child: Text(
+              context.tr('removeLocalConfirm', {'count': ids.length}),
+            ),
           ),
         ],
       ),
@@ -511,7 +563,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
 
     try {
       await _api.removeCacheEntries(ids, platform: widget.platform);
-      _toast('已加入队列：删除本地 ${ids.length} 首');
+      _toast(l10n.text('jobTitleDeleteLocalTracks', {'count': ids.length}));
       _clearSelection();
     } catch (e) {
       _toast(e.toString(), error: true);
@@ -567,11 +619,17 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
       return;
     }
 
-    final scopeText = wholePlaylist ? '整个歌单' : '选中的 ${ids!.length} 首';
+    final scopeText = wholePlaylist
+        ? context.tr('scopeWholePlaylist')
+        : context.tr('scopeSelectedTracks', {'count': ids!.length});
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${push ? '同步到 iPod' : '下载到本地'} · $scopeText'),
+        title: Text(
+          context.tr(push ? 'syncScopeTitle' : 'downloadScopeTitle', {
+            'scope': scopeText,
+          }),
+        ),
         content: SizedBox(
           width: 470,
           child: Column(
@@ -579,7 +637,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                '歌单：${widget.playlist.name}',
+                context.tr('playlistLine', {'name': widget.playlist.name}),
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 12),
@@ -606,7 +664,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
               _kv('预计体积', '约 ${plan.estimatedMb.toStringAsFixed(0)} MB'),
               if (plan.preview.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 14),
-                Text(
+                AppText(
                   '将要下载：',
                   style: TextStyle(
                     fontSize: 12,
@@ -615,10 +673,10 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                 ),
                 const SizedBox(height: 4),
                 for (final line in plan.preview.take(6))
-                  Text('· $line', style: const TextStyle(fontSize: 12)),
+                  AppText('· $line', style: const TextStyle(fontSize: 12)),
                 if (plan.preview.length > 6)
                   Text(
-                    '… 共 ${plan.preview.length} 首',
+                    context.tr('moreTracks', {'count': plan.preview.length}),
                     style: const TextStyle(fontSize: 12),
                   ),
               ],
@@ -636,7 +694,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
+            child: const AppText('取消'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -647,7 +705,11 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
             // 用户看到 0，以为没东西可同步（或者以为坏了），就不点。
             // 同步作业因此从来没提交过，表现就是"下载好了无法同步"。
             // 实测在作业历史里确认过：那次 plan 之后空无一物。
-            child: Text('${push ? '开始同步' : '开始下载'} ${plan.toDownload} 首'),
+            child: Text(
+              context.tr(push ? 'startSyncTracks' : 'startDownloadTracks', {
+                'count': plan.toDownload,
+              }),
+            ),
           ),
         ],
       ),
@@ -678,8 +740,8 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
     padding: const EdgeInsets.symmetric(vertical: 2),
     child: Row(
       children: <Widget>[
-        Expanded(child: Text(key, style: const TextStyle(fontSize: 12.5))),
-        Text(
+        Expanded(child: AppText(key, style: const TextStyle(fontSize: 12.5))),
+        AppText(
           value,
           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
         ),
@@ -703,102 +765,28 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final title = _playlistHeading(songs, scheme);
+                  final controls = _playlistControls(songs);
+                  if (constraints.maxWidth < 820) {
+                    return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          widget.playlist.name,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        if (songs != null && !songs.loading)
-                          Text(
-                            '共 ${songs.total} 首'
-                            '${songs.filter == SongFilter.all ? '' : '（当前筛选 ${songs.filtered} 首）'}'
-                            // ★ 两个维度分开报，不再混成三个互斥的桶。
-                            //   混着报的时候，界面上永远看不出"设备上有、
-                            //   本地没留"这种情况——而那正是要重新下的那批。
-                            ' · 本地：已下 ${songs.localOk}'
-                            ' / 缺 ${songs.localMissing}'
-                            ' · iPod：'
-                            '${songs.deviceUnknown ? '未插设备（状态未知）' : '已有 ${songs.onIpod} / 缺 ${songs.offIpod}'}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          )
-                        else
-                          Text(
-                            '${widget.playlist.trackCount} 首',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
+                        title,
+                        const SizedBox(height: 10),
+                        controls,
                       ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  SizedBox(
-                    width: 190,
-                    child: TextField(
-                      controller: _search,
-                      decoration: InputDecoration(
-                        hintText: '搜索歌名 / 艺人',
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        isDense: true,
-                        border: const OutlineInputBorder(),
-                        suffixIcon: _search.text.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: const Icon(Icons.clear, size: 16),
-                                onPressed: () {
-                                  _search.clear();
-                                  unawaited(_load(page: 1));
-                                },
-                              ),
-                      ),
-                      // 回车才发请求：每敲一个字就查一次的话，246 首的歌单
-                      // 会把请求打成一串
-                      onSubmitted: (_) => _load(page: 1),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  DropdownButton<SongFilter>(
-                    value: _filter,
-                    isDense: true,
-                    underline: const SizedBox.shrink(),
-                    items: <DropdownMenuItem<SongFilter>>[
-                      for (final f in SongFilter.values)
-                        DropdownMenuItem<SongFilter>(
-                          value: f,
-                          child: Text(
-                            f.label,
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                        ),
+                    );
+                  }
+                  return Row(
+                    children: <Widget>[
+                      Expanded(child: title),
+                      const SizedBox(width: 10),
+                      controls,
                     ],
-                    onChanged: _loading
-                        ? null
-                        : (value) {
-                            if (value != null) _setFilter(value);
-                          },
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.sync, size: 17),
-                    label: const Text('同步整个歌单'),
-                    onPressed: songs == null || songs.loading
-                        ? null
-                        : () => _start(push: true, wholePlaylist: true),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
             const Divider(height: 1),
@@ -811,23 +799,122 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
     );
   }
 
+  Widget _playlistHeading(PlaylistSongs? songs, ColorScheme scheme) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      AppText(
+        widget.playlist.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 3),
+      AppText(
+        songs != null && !songs.loading
+            ? context.tr('playlistSummary', <String, Object>{
+                'total': songs.total,
+                'filtered': songs.filtered,
+                'local': songs.localOk,
+                'missing': songs.localMissing,
+                'ipod': songs.deviceUnknown
+                    ? context.tr('deviceUnknown')
+                    : context.tr('ipodCounts', <String, Object>{
+                        'ready': songs.onIpod,
+                        'missing': songs.offIpod,
+                      }),
+              })
+            : context.tr('tracks', <String, Object>{
+                'count': widget.playlist.trackCount,
+              }),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+      ),
+    ],
+  );
+
+  Widget _playlistControls(PlaylistSongs? songs) => Wrap(
+    spacing: 10,
+    runSpacing: 8,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: <Widget>[
+      SizedBox(
+        width: 220,
+        child: TextField(
+          controller: _search,
+          decoration: InputDecoration(
+            hintText: context.tr('search'),
+            prefixIcon: const Icon(Icons.search, size: 18),
+            isDense: true,
+            border: const OutlineInputBorder(),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.clear, size: 16),
+                    onPressed: () {
+                      _search.clear();
+                      unawaited(_load(page: 1));
+                    },
+                  ),
+          ),
+          onSubmitted: (_) => _load(page: 1),
+        ),
+      ),
+      DropdownButton<SongFilter>(
+        value: _filter,
+        isDense: true,
+        underline: const SizedBox.shrink(),
+        items: <DropdownMenuItem<SongFilter>>[
+          for (final filter in SongFilter.values)
+            DropdownMenuItem<SongFilter>(
+              value: filter,
+              child: AppText(
+                context.tr(switch (filter) {
+                  SongFilter.all => 'all',
+                  SongFilter.pending => 'localMissing',
+                  SongFilter.downloaded => 'localReady',
+                  SongFilter.onIpod => 'onIpod',
+                }),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+        ],
+        onChanged: _loading
+            ? null
+            : (value) {
+                if (value != null) _setFilter(value);
+              },
+      ),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.sync, size: 17),
+        label: AppText(context.tr('syncPlaylist')),
+        onPressed: songs == null || songs.loading
+            ? null
+            : () => _start(push: true, wholePlaylist: true),
+      ),
+    ],
+  );
+
   Widget _body(PlaylistSongs? songs) {
     if (_error != null) {
       return Padding(
         padding: const EdgeInsets.all(18),
         child: Notice(
           icon: Icons.error_outline,
-          title: '读不到曲目',
+          title: context.tr('readTracksFailed'),
           text: _error!,
           color: StatusColors.error,
-          action: TextButton(onPressed: () => _load(), child: const Text('重试')),
+          action: TextButton(
+            onPressed: () => _load(),
+            child: AppText(context.tr('retry')),
+          ),
         ),
       );
     }
     if (songs == null) {
-      return const Padding(
-        padding: EdgeInsets.all(18),
-        child: LoadingLine(text: '正在读取曲目…'),
+      return Padding(
+        padding: const EdgeInsets.all(18),
+        child: LoadingLine(text: context.tr('loadingTracks')),
       );
     }
     if (songs.loading) {
@@ -835,10 +922,15 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
         padding: const EdgeInsets.all(18),
         child: Notice(
           icon: Icons.hourglass_top,
-          title: '正在排队',
-          text: songs.message.isEmpty ? '前面有作业在跑，曲目要排在它后面。' : songs.message,
+          title: context.tr('queued'),
+          text: songs.message.isEmpty
+              ? context.tr('tracksQueuedHint')
+              : songs.message,
           color: StatusColors.warn,
-          action: TextButton(onPressed: () => _load(), child: const Text('重试')),
+          action: TextButton(
+            onPressed: () => _load(),
+            child: AppText(context.tr('retry')),
+          ),
         ),
       );
     }
@@ -848,8 +940,8 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
         child: Notice(
           icon: Icons.filter_alt_off_outlined,
           text: songs.total == 0
-              ? '这个歌单里没有曲目。'
-              : '当前筛选（${songs.filter.label}）下没有曲目。换成「全部」看看。',
+              ? context.tr('emptyPlaylist')
+              : context.tr('emptyFilter'),
         ),
       );
     }
@@ -866,12 +958,51 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
           child: ListTile(
             dense: true,
             selected: checked,
-            selectedTileColor: Theme.of(context).colorScheme.primaryContainer
-                .withValues(alpha: 0.35),
+            selectedTileColor: Theme.of(
+              context,
+            ).colorScheme.primaryContainer.withValues(alpha: 0.35),
             leading: SizedBox(
-              width: 62,
+              width: 96,
               child: Row(
                 children: <Widget>[
+                  Consumer<MediaPlaybackController?>(
+                    builder: (context, media, _) {
+                      final source = _playSource(song);
+                      final waiting =
+                          _playLoading.contains(song.id) ||
+                          (media?.isCurrent(source) == true && media!.loading);
+                      if (waiting) {
+                        return const SizedBox(
+                          width: 30,
+                          height: 30,
+                          child: Padding(
+                            padding: EdgeInsets.all(7),
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        );
+                      }
+                      final playing =
+                          media?.isCurrent(source) == true && media!.playing;
+                      return SizedBox(
+                        width: 30,
+                        height: 30,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          tooltip: context.tr(playing ? 'pause' : 'play'),
+                          icon: Icon(
+                            playing
+                                ? Icons.pause_circle_outline
+                                : Icons.play_circle_outline,
+                            size: 21,
+                          ),
+                          onPressed: media == null
+                              ? null
+                              : () => _togglePlayback(song),
+                        ),
+                      );
+                    },
+                  ),
                   // 已经在 iPod 上的不让勾：勾了也没事可做，只会让
                   // "已选 N 首"里混进一堆不用处理的。
                   Checkbox(
@@ -880,7 +1011,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     onChanged: song.selectable ? (_) => _toggle(song.id) : null,
                   ),
-                  Text(
+                  AppText(
                     '$number',
                     style: TextStyle(
                       fontSize: 11.5,
@@ -890,12 +1021,12 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                 ],
               ),
             ),
-            title: Text(
+            title: AppText(
               song.name,
               style: const TextStyle(fontSize: 13),
               overflow: TextOverflow.ellipsis,
             ),
-            subtitle: Text(
+            subtitle: AppText(
               song.artist.isEmpty
                   ? song.album
                   : '${song.artist}${song.album.isEmpty ? '' : ' · ${song.album}'}',
@@ -905,7 +1036,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(
+                AppText(
                   song.durationText,
                   style: TextStyle(
                     fontSize: 11.5,
@@ -917,12 +1048,12 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                 //   以前合成"已同步"，于是"设备上有、本地没留"的歌看起来
                 //   不用管——其实点「下载到本地」时它有活干。
                 StatusBadge(
-                  song.localText,
+                  context.l10n.songLocalStatus(song),
                   status: song.local ? 'downloaded' : 'pending',
                 ),
                 const SizedBox(width: 6),
                 StatusBadge(
-                  song.deviceText,
+                  context.l10n.songDeviceStatus(song),
                   status: switch (song.device) {
                     'on_ipod' => 'on_ipod',
                     'off_ipod' => 'off_ipod',
@@ -1055,7 +1186,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
               child: Row(
                 children: <Widget>[
                   Text(
-                    '已选 ${_selected.length} 首',
+                    context.tr('selectedTracks', {'count': _selected.length}),
                     style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
@@ -1064,18 +1195,22 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                   const SizedBox(width: 14),
                   TextButton(
                     onPressed: pageCount == 0 ? null : _selectCurrentPage,
-                    child: Text('全选本页（$pageCount 首）'),
+                    child: Text(
+                      context.tr('selectPageTracks', {'count': pageCount}),
+                    ),
                   ),
                   // ★ 一等公民：不然 246 首要手点 246 次
                   TextButton(
                     onPressed: _loading || pending == 0
                         ? null
                         : _selectAllPending,
-                    child: Text('一键选中所有未下载的（$pending 首）'),
+                    child: Text(
+                      context.tr('selectPendingTracks', {'count': pending}),
+                    ),
                   ),
                   TextButton(
                     onPressed: _clearSelection,
-                    child: const Text('清空选择（Esc）'),
+                    child: const AppText('清空选择（Esc）'),
                   ),
                 ],
               ),
@@ -1084,13 +1219,17 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
           const SizedBox(width: 12),
           OutlinedButton.icon(
             icon: const Icon(Icons.download_outlined, size: 17),
-            label: Text('下载选中的 ${_selected.length} 首'),
+            label: Text(
+              context.tr('downloadSelectedTracks', {'count': _selected.length}),
+            ),
             onPressed: () => _start(push: false, wholePlaylist: false),
           ),
           const SizedBox(width: 8),
           FilledButton.icon(
             icon: const Icon(Icons.sync, size: 17),
-            label: Text('同步选中的 ${_selected.length} 首'),
+            label: Text(
+              context.tr('syncSelectedTracks', {'count': _selected.length}),
+            ),
             onPressed: () => _start(push: true, wholePlaylist: false),
           ),
           const SizedBox(width: 8),
@@ -1098,7 +1237,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
           // "下载/同步"挨着放，手滑的代价不一样。
           TextButton.icon(
             icon: const Icon(Icons.delete_outline, size: 17),
-            label: const Text('删除本地那份'),
+            label: const AppText('删除本地那份'),
             style: TextButton.styleFrom(
               foregroundColor: Theme.of(context).colorScheme.error,
             ),
@@ -1119,8 +1258,14 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
       child: Row(
         children: <Widget>[
           Text(
-            '第 ${songs.page} / ${songs.pages} 页'
-            '${_selected.isEmpty ? '' : ' · 已选 ${_selected.length} 首（翻页不会清空）'}',
+            context.tr(
+              _selected.isEmpty ? 'playlistPager' : 'playlistPagerSelected',
+              {
+                'page': songs.page,
+                'pages': songs.pages,
+                'count': _selected.length,
+              },
+            ),
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
           const Spacer(),

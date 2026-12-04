@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+
+import '../l10n/app_localizations.dart';
 import 'package:provider/provider.dart';
 
 import '../api/client.dart';
@@ -14,15 +16,20 @@ import '../widgets/common.dart';
 enum _MediaKind {
   photo(
     'photo',
-    '照片',
+    'mediaPhoto',
     Icons.photo_outlined,
     Icons.add_photo_alternate_outlined,
   ),
-  video('video', '视频', Icons.video_library_outlined, Icons.video_call_outlined);
+  video(
+    'video',
+    'mediaVideo',
+    Icons.video_library_outlined,
+    Icons.video_call_outlined,
+  );
 
-  const _MediaKind(this.apiValue, this.label, this.icon, this.addIcon);
+  const _MediaKind(this.apiValue, this.labelKey, this.icon, this.addIcon);
   final String apiValue;
-  final String label;
+  final String labelKey;
   final IconData icon;
   final IconData addIcon;
 }
@@ -49,7 +56,19 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
   );
   bool get _supported => _capability['supported'] == true;
   String get _unsupportedReason =>
-      _capability['reason']?.toString() ?? '当前 iPod 不支持此功能。';
+      _capability['reason_key'] is String &&
+          (_capability['reason_key'] as String).isNotEmpty
+      ? context.tr(
+          _capability['reason_key'] as String,
+          Map<String, Object>.from(
+            (_capability['reason_args'] as Map?)?.map(
+                  (key, value) => MapEntry(key.toString(), value as Object),
+                ) ??
+                const {},
+          ),
+        )
+      : (_capability['reason']?.toString() ??
+            context.tr('currentIpodUnsupported'));
 
   @override
   void initState() {
@@ -69,7 +88,11 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
         _capabilities = Map<String, dynamic>.from(
           json['capabilities'] as Map? ?? const {},
         );
-        _note = json['note']?.toString() ?? '';
+        _note =
+            (json['note_key'] is String &&
+                (json['note_key'] as String).isNotEmpty)
+            ? context.tr(json['note_key'] as String)
+            : (json['note']?.toString() ?? '');
       });
     } catch (error) {
       if (mounted) _message(error.toString());
@@ -88,10 +111,12 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
     unawaited(_load());
   }
 
-  void _message(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _message(String text) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: AppText(text)));
 
   Future<void> _import([List<String>? incoming]) async {
+    final l10n = context.l10n;
     if (!_supported) {
       _message(_unsupportedReason);
       return;
@@ -109,7 +134,11 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('确认导入${_kind.label}'),
+          title: Text(
+            context.tr('confirmImportNamed', {
+              'kind': context.tr(_kind.labelKey),
+            }),
+          ),
           content: StatefulBuilder(
             builder: (context, setLocal) {
               final conflicts =
@@ -119,18 +148,21 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${preview['count']} 个文件，${preview['size_text']}\n\n${preview['note']}',
+                    '${context.tr('fileCountSize', {'count': preview['count'], 'size': preview['size_text']})}\n\n${context.ui(preview['note']?.toString() ?? '')}',
                   ),
                   if (conflicts.isNotEmpty) ...[
                     const SizedBox(height: 12),
-                    Text(
+                    AppText(
                       '发现 ${conflicts.length} 个冲突文件：按 SHA-256 优先检查，文件名作为补充检查。',
                     ),
                     const SizedBox(height: 8),
                     SegmentedButton<String>(
                       segments: const [
-                        ButtonSegment(value: 'skip', label: Text('跳过冲突项')),
-                        ButtonSegment(value: 'replace', label: Text('替换冲突项')),
+                        ButtonSegment(value: 'skip', label: AppText('跳过冲突项')),
+                        ButtonSegment(
+                          value: 'replace',
+                          label: AppText('替换冲突项'),
+                        ),
                       ],
                       selected: {conflictPolicy},
                       onSelectionChanged: (value) => setLocal(() {
@@ -138,7 +170,7 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
                       }),
                     ),
                     const SizedBox(height: 6),
-                    Text(
+                    AppText(
                       conflicts
                           .take(5)
                           .map((item) => '${item['name']}：${item['reason']}')
@@ -153,11 +185,11 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: const AppText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认导入'),
+              child: const AppText('确认导入'),
             ),
           ],
         ),
@@ -168,7 +200,15 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
           kind: _kind.apiValue,
           conflictPolicy: conflictPolicy,
         );
-        _message('已加入队列：导入${_kind.label}');
+        _message(
+          l10n.localizedJobTitle(
+            raw: '',
+            key: _kind == _MediaKind.photo
+                ? 'jobTitleImportPhotos'
+                : 'jobTitleImportVideos',
+            args: {'count': preview['count'] ?? paths.length},
+          ),
+        );
       }
     } catch (error) {
       _message(error.toString());
@@ -177,6 +217,8 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
 
   Future<void> _delete() async {
     if (_selected.isEmpty || !_supported) return;
+    final l10n = context.l10n;
+    final selectedCount = _selected.length;
     try {
       final preview = await _api.photoDeletePreview(
         _selected.toList(),
@@ -186,18 +228,25 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('确认删除${_kind.label}'),
+          title: Text(
+            context.tr('confirmDeleteNamed', {
+              'kind': context.tr(_kind.labelKey),
+            }),
+          ),
           content: Text(
-            '将删除 ${preview['count']} 个文件，释放 ${preview['size_text']}。此操作不可撤销。',
+            context.tr('deleteFilesSummary', {
+              'count': preview['count'],
+              'size': preview['size_text'],
+            }),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
+              child: const AppText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('确认删除'),
+              child: const AppText('确认删除'),
             ),
           ],
         ),
@@ -209,7 +258,15 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
           previewId: preview['preview_id'].toString(),
         );
         _selected.clear();
-        _message('已加入队列：删除${_kind.label}');
+        _message(
+          l10n.localizedJobTitle(
+            raw: '',
+            key: _kind == _MediaKind.photo
+                ? 'jobTitleDeletePhotos'
+                : 'jobTitleDeleteVideos',
+            args: {'count': preview['count'] ?? selectedCount},
+          ),
+        );
       }
     } catch (error) {
       _message(error.toString());
@@ -226,20 +283,24 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
       padding: const EdgeInsets.all(18),
       children: [
         SectionTitle(
-          title: 'iPod 相册',
-          subtitle: '分别管理照片与视频文件',
+          title: context.ui('iPod 相册'),
+          subtitle: context.ui('分别管理照片与视频文件'),
           action: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
                 onPressed: _loading ? null : _load,
                 icon: const Icon(Icons.refresh),
-                tooltip: '重新读取',
+                tooltip: context.ui('重新读取'),
               ),
               FilledButton.icon(
                 onPressed: _loading || !_supported ? null : () => _import(),
                 icon: Icon(_kind.addIcon),
-                label: Text('导入${_kind.label}'),
+                label: Text(
+                  context.tr('importMedia', {
+                    'media': context.tr(_kind.labelKey),
+                  }),
+                ),
               ),
             ],
           ),
@@ -253,7 +314,7 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
                 ButtonSegment(
                   value: kind,
                   icon: Icon(kind.icon),
-                  label: Text(kind.label),
+                  label: Text(context.tr(kind.labelKey)),
                 ),
             ],
             selected: {_kind},
@@ -264,7 +325,9 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
         if (_capabilities.isNotEmpty && !_supported)
           Notice(
             icon: Icons.block_outlined,
-            title: '此型号不支持${_kind.label}功能',
+            title: context.tr('unsupportedMedia', {
+              'media': context.tr(_kind.labelKey),
+            }),
             text: _unsupportedReason,
           ),
         if (_supported && _note.isNotEmpty)
@@ -276,16 +339,22 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
             child: FilledButton.icon(
               onPressed: _delete,
               icon: const Icon(Icons.delete_outline),
-              label: Text('删除 ${_selected.length} 个'),
+              label: Text(
+                context.tr('deleteCount', {'count': _selected.length}),
+              ),
             ),
           ),
         if (_supported && _items.isEmpty && !_loading)
           Notice(
             icon: _kind.icon,
-            title: '还没有${_kind.label}',
-            text: Platform.isWindows
-                ? '可以从文件资源管理器拖入文件，或点击右上角导入。'
-                : '可以从 Finder 拖入文件，或点击右上角导入。',
+            title: context.tr('emptyMedia', {
+              'media': context.tr(_kind.labelKey),
+            }),
+            text: context.tr(
+              Platform.isWindows
+                  ? 'emptyMediaWindowsHint'
+                  : 'emptyMediaMacHint',
+            ),
           )
         else
           ..._items.map((item) {
@@ -300,15 +369,19 @@ class _IpodPhotosPageState extends State<IpodPhotosPage> {
                       : _selected.add(id);
                 }),
               ),
-              title: Text(item['name'].toString()),
-              subtitle: Text('${item['kind']} · ${item['size_text']}'),
+              title: AppText(item['name'].toString()),
+              subtitle: AppText(
+                '${context.tr(item['media_kind'] == 'video' ? 'mediaVideo' : 'mediaPhoto')} · ${item['size_text']}',
+              ),
               trailing: IconButton(
                 icon: Icon(
                   _kind == _MediaKind.video
                       ? Icons.play_arrow
                       : Icons.open_in_new,
                 ),
-                tooltip: _kind == _MediaKind.video ? '播放视频' : '打开照片',
+                tooltip: context.ui(
+                  _kind == _MediaKind.video ? '播放视频' : '打开照片',
+                ),
                 visualDensity: VisualDensity.compact,
                 onPressed: path.isEmpty
                     ? null

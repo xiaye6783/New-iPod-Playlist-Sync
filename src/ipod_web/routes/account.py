@@ -67,7 +67,10 @@ def login_start(ctx: WebContext = Depends(get_ctx)) -> dict[str, Any]:
 
     session = LoginSession()
     ctx.login = session
-    job = ctx.jobs.submit("login", "扫码登录", lambda handle: run_login(ctx, handle, session))
+    job = ctx.jobs.submit(
+        "login", "扫码登录", lambda handle: run_login(ctx, handle, session),
+        title_key="jobTitleNeteaseLogin",
+    )
     session.job_id = job.id
 
     if not session.ready.wait(timeout=QR_READY_WAIT):

@@ -569,6 +569,11 @@ class _QQPlatformContext:
     def set_tracks(self, playlist_id: int, tracks):
         self._parent._qq_tracks[playlist_id] = (time.monotonic(), tracks)
 
+    @property
+    def _tracks(self):
+        """Expose this platform's cache to shared playback code."""
+        return self._parent._qq_tracks
+
     def invalidate_playlists(self) -> None:
         self._parent._qq_playlists = None
 
